@@ -1,4 +1,4 @@
-import { bindings, defineConfig, defineWorker } from '@cloudflare/config';
+import { bindings, defineConfig, defineWorker, exports } from '@cloudflare/config';
 
 const worker = defineWorker({
   name: 'mooncards',
@@ -16,12 +16,15 @@ const worker = defineWorker({
     notFoundHandling: 'single-page-application',
     runWorkerFirst: ['/api/*', '/mcp', '/mcp/*', '/.well-known/*', '/oauth/*', '/health'],
   },
+  exports: {
+    MoonCardsDO: exports.durableObject({ storage: 'sqlite' }),
+  },
   env: {
     ASSETS: bindings.assets(),
     AI: bindings.ai(),
-    DB: bindings.d1({
-      id: '00000000-0000-0000-0000-000000000000',
-      name: 'mooncards-db',
+    MOONCARDS_DO: bindings.durableObject({
+      worker: 'mooncards',
+      exportName: 'MoonCardsDO',
     }),
   },
 });
