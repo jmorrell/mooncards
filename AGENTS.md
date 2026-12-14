@@ -1,6 +1,6 @@
 # Moon Cards — Agent Architecture & MoonBit v1.0-rc2 Guide
 
-Moon Cards is a brand-new offline-first flashcard app (Web PWA + Cloudflare Worker/D1 + Native iOS SwiftUI) whose entire domain, scheduling, practice, offline sync, and server business logic is written in **MoonBit** (`core/`), compiled to:
+Moon Cards is a brand-new offline-first flashcard app (Svelte 5 Web PWA + Cloudflare Worker with SQLite Durable Object + Native iOS SwiftUI) whose entire domain, scheduling, practice, offline sync, and server business logic is written in **MoonBit** (`core/`), compiled to:
 - **`--target js`** (native ES module, no Wasm) for the Web UI and Cloudflare Worker
 - **`--target native`** (C static library `libmooncards_core.a` via `CMoonCardsCore`) for the native iOS SwiftUI app
 

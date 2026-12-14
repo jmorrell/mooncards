@@ -1,6 +1,6 @@
 # Moon Cards
 
-Moon Cards is an offline-first flashcard app with a **native Web UI (React + Tailwind)**, **native iOS UI (SwiftUI)**, and **Cloudflare Worker + D1 backend** — powered by a single shared **Sans-I/O MoonBit core** compiled directly to both **native JS ESM (`--target js`, no Wasm)** and **native C static library (`--target native`, `libmooncards_core.a`)**.
+Moon Cards is an offline-first flashcard app with a **native Web UI (Svelte 5 + Tailwind)**, **native iOS UI (SwiftUI)**, and **Cloudflare Worker + SQLite Durable Object backend** — powered by a single shared **Sans-I/O MoonBit core** compiled directly to both **native JS ESM (`--target js`, no Wasm)** and **native C static library (`--target native`, `libmooncards_core.a`)**.
 
 ## Architecture
 
@@ -18,9 +18,9 @@ core/ (MoonBit v1.0.0-rc2 — strictly Sans-I/O)
                    └── bridge_native.mbt -> ios/MoonCardsCore/libmooncards_core.a (iOS SwiftUI via CMoonCardsCore)
 ```
 
-Platform shells provide only thin I/O capabilities (HTTP, local storage, Keychain/WebCrypto, D1 SQL, Workers AI) and native UI:
-- **Cloudflare Worker (`src/worker/`):** Hono router + D1 SQL + WebCrypto + Workers AI chat tool loop + MCP + OAuth, delegating domain/validation/FSRS/query logic to `src/shared/core.ts`.
-- **Native Web UI (`src/client/`):** React 19 + Tailwind CSS v4 + IndexedDB PWA calling `src/shared/core.ts`.
+Platform shells provide only thin I/O capabilities (HTTP, local storage, Keychain/WebCrypto, Durable Object SQLite, Workers AI) and native UI:
+- **Cloudflare Worker + SQLite Durable Object (`src/worker/`):** Edge entrypoint serves Svelte 5 PWA assets directly and routes `/health`, `/api/*`, `/mcp*`, `/oauth/*`, and `/.well-known/*` into `MoonCardsDO` (co-located SQLite via `ctx.storage.sql` with automatic schema init — zero external D1 setup or migrations), delegating all domain/validation/FSRS/query logic to `src/shared/core.ts`.
+- **Native Web UI (`src/client/`):** Svelte 5 runes + Tailwind CSS v4 + IndexedDB PWA calling `src/shared/core.ts`.
 - **Native iOS UI (`ios/MoonCards/`):** SwiftUI + `@Observable` `AppStore` + `URLSession` + `OfflineStore` calling `MoonCore.swift` -> `CMoonCardsCore` (`libmooncards_core.a`).
 
 ## Commands
@@ -29,10 +29,10 @@ Platform shells provide only thin I/O capabilities (HTTP, local storage, Keychai
 # 1. Test MoonBit core on BOTH JS and Native targets
 cd core && moon test --target js -d && moon test --target native -d
 
-# 2. Build JS core + run Vitest unit & Miniflare 5 D1 Worker tests
+# 2. Build JS core + run Vitest unit & SQLite Durable Object tests
 npm test
 
-# 3. Build Web UI + Cloudflare Worker bundles and typecheck
+# 3. Build Svelte 5 Web UI + Cloudflare Worker/DO bundles and run tsc + svelte-check
 npm run build
 
 # 4. Build iOS native static library (iphonesimulator/arm64; pass SDK=iphoneos for device)
