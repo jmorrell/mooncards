@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1"
+    />
+    <meta name="robots" content="noindex, nofollow, noarchive, nosnippet" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Moon Cards" />
+    <meta name="theme-color" content="#faf8f5" id="theme-color-meta" />
+
+    <title>Moon Cards</title>
+
+    <link rel="shortcut icon" href="/icons/icon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/icons/icon.svg" />
+    <link rel="icon" type="image/svg+xml" sizes="any" href="/icons/icon-black.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+
+    <script>
+      (function () {
+        var saved = localStorage.getItem('darkMode');
+        var isDark =
+          saved === 'true' ||
+          (saved === null && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        if (isDark) {
+          document.documentElement.classList.add('dark');
+          var meta = document.getElementById('theme-color-meta');
+          if (meta) meta.setAttribute('content', '#0a0a0a');
+        }
+      })();
+    </script>
+  </head>
+  <body class="bg-[#faf8f5] dark:bg-neutral-950 text-neutral-900 dark:text-neutral-100 antialiased selection:bg-indigo-200 dark:selection:bg-indigo-900">
+    <div id="root"></div>
+    <script type="module" src="/src/client/main.tsx"></script>
+  </body>
+</html>
