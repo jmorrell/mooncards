@@ -1,0 +1,278 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "jmorrell/mooncards_core/types"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub const MS_PER_DAY : Int64 = 86_400_000
+
+pub const MS_PER_HOUR : Int64 = 3_600_000
+
+pub const MS_PER_MINUTE : Int64 = 60_000
+
+pub const MS_PER_SECOND : Int64 = 1_000
+
+pub fn card_bucket(CardRecord, Int64) -> Bucket
+
+pub fn card_record_from_json(@json.Json) -> CardRecord?
+
+pub fn civil_from_days(Int64) -> (Int64, Int64, Int64)
+
+pub fn days_from_civil(Int64, Int64, Int64) -> Int64
+
+pub fn format_date_ymd(Int64) -> String
+
+pub fn format_iso8601_ms(Int64) -> String
+
+pub fn json_get_bool(Map[String, @json.Json], String) -> Bool?
+
+pub fn json_get_double(Map[String, @json.Json], String) -> Double?
+
+pub fn json_get_int(Map[String, @json.Json], String) -> Int32?
+
+pub fn json_get_int64(Map[String, @json.Json], String) -> Int64?
+
+pub fn json_get_string(Map[String, @json.Json], String) -> String?
+
+pub fn json_get_string_array(Map[String, @json.Json], String) -> Array[String]?
+
+pub fn normalize_context(String?) -> String?
+
+pub fn normalize_tags(Array[String]) -> Array[String]
+
+pub fn normalize_tags_csv(String) -> Array[String]
+
+pub fn parse_card_style(String) -> CardStyle?
+
+pub fn parse_iso8601_ms(String) -> Int64?
+
+pub fn parse_queue_mode(String) -> QueueMode
+
+pub fn parse_rating_name(String) -> Rating?
+
+pub fn parse_review_mode(String) -> ReviewMode
+
+pub fn pending_mutation_from_json(@json.Json) -> PendingMutation?
+
+pub fn pending_review_from_json(@json.Json) -> PendingReview?
+
+pub fn utc_day_number(Int64) -> Int64
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum Bucket {
+  New
+  Due
+  Scheduled
+}
+pub fn Bucket::to_wire(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CardRecord {
+  uuid : String
+  front : String
+  back : String
+  context : String?
+  tags : Array[String]
+  flagged : Bool
+  fsrs_state : Int32
+  stability : Double
+  difficulty : Double
+  elapsed_days : Int32
+  scheduled_days : Int32
+  learning_steps : Int32
+  reps : Int32
+  lapses : Int32
+  last_reviewed : String?
+  next_due : String?
+  times_reviewed : Int32
+  last_rating : Rating?
+  created_at : String
+  updated_at : String
+  deleted_at : String?
+}
+pub fn CardRecord::new_blank(String, String, String, Array[String], String, context? : String?, flagged? : Bool) -> Self
+pub fn CardRecord::to_wire_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CardStyle {
+  Sans
+  Serif
+  Mono
+}
+pub fn CardStyle::to_wire(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ChatCardSnapshot {
+  front : String
+  back : String
+  tags : Array[String]
+  context : String?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ChatMessage {
+  role : ChatRole
+  content : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ChatRequest {
+  card_uuid : String?
+  card_snapshot : ChatCardSnapshot?
+  messages : Array[ChatMessage]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ChatRole {
+  User
+  Assistant
+}
+pub fn ChatRole::to_wire(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ChatSource {
+  title : String
+  url : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ChoiceOption {
+  content : String
+  correct : Bool
+  rating : Rating
+}
+pub fn ChoiceOption::to_wire_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ContextPatch {
+  Omit
+  Clear
+  Set(String)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DailyActivity {
+  date : String
+  count : Int32
+}
+pub fn DailyActivity::to_wire_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MutationKind {
+  Create
+  Update
+  Delete
+}
+pub fn MutationKind::to_wire(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct PendingMutation {
+  id : String
+  kind : MutationKind
+  card_uuid : String
+  front : String?
+  back : String?
+  tags : Array[String]?
+  context : ContextPatch
+  flagged : Bool?
+  timestamp : String
+}
+pub fn PendingMutation::to_wire_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct PendingReview {
+  client_review_id : String
+  card_uuid : String
+  rating : Rating
+  mode : ReviewMode
+  reviewed_at : String
+}
+pub fn PendingReview::to_wire_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct PracticeConfig {
+  selected_tags : Array[String]
+  card_count : Int32
+  reverse_cards : Bool
+  multiple_choice : Bool
+  shuffle : Bool
+  queue_mode : QueueMode
+}
+pub fn PracticeConfig::from_json(@json.Json) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum QueueMode {
+  Mix
+  DueFirst
+  NewOnly
+}
+pub fn QueueMode::to_wire(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Rating {
+  Again
+  Hard
+  Good
+  Easy
+}
+pub fn Rating::to_wire(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ReviewMode {
+  Flashcard
+  Choice
+}
+pub fn ReviewMode::to_wire(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct StarterCardInput {
+  front : String
+  back : String
+  tags : Array[String]
+}
+pub fn StarterCardInput::to_wire_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SyncRequest {
+  reviews : Array[PendingReview]
+  mutations : Array[PendingMutation]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SyncResponse {
+  server_time : String
+  applied_reviews : Int32
+  skipped_reviews : Int32
+  applied_mutations : Int32
+  cards : Array[CardRecord]
+  tags : Array[TagSummary]
+  activity : Array[DailyActivity]
+  user : UserProfile
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TagSummary {
+  name : String
+  total : Int32
+  due : Int32
+  new_count : Int32
+}
+pub fn TagSummary::to_wire_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct UserProfile {
+  username : String
+  card_style : CardStyle
+  speech_lang : String
+}
+pub fn UserProfile::to_wire_json(Self) -> @json.Json
+
+// Type aliases
+
+// Traits

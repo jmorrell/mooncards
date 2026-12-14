@@ -1,0 +1,67 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "jmorrell/mooncards_core/sync"
+
+import {
+  "jmorrell/mooncards_core/types",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn apply_mutation(Array[@types.CardRecord], @types.PendingMutation) -> Array[@types.CardRecord]
+
+pub fn build_mcp_config(String, String) -> String
+
+pub fn compute_study_stats(Array[@types.CardRecord], Array[@types.DailyActivity], Int64) -> StudyStats
+
+pub fn format_clipboard_card(@types.CardRecord) -> String
+
+pub fn reconcile_sync(Array[@types.CardRecord], Array[String], Array[String], Array[@types.PendingMutation], Array[@types.PendingReview], (@types.CardRecord, @types.Rating, Int64) -> @types.CardRecord, Int64) -> (Array[@types.CardRecord], Array[@types.PendingMutation], Array[@types.PendingReview])
+
+pub fn replay_pending_changes(Array[@types.CardRecord], Array[@types.PendingMutation], Array[@types.PendingReview], (@types.CardRecord, @types.Rating, Int64) -> @types.CardRecord, Int64) -> Array[@types.CardRecord]
+
+pub fn validate_server_url(String) -> String?
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct FlaggedCardSummary {
+  uuid : String
+  front : String
+  back : String
+  context : String?
+  tags : Array[String]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct HardestCardSummary {
+  uuid : String
+  front : String
+  back : String
+  context : String?
+  tags : Array[String]
+  difficulty : Double
+  lapses : Int32
+  times_reviewed : Int32
+  last_rating : @types.Rating?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct StudyStats {
+  total_cards : Int32
+  due_now : Int32
+  new_cards : Int32
+  scheduled_cards : Int32
+  flagged_count : Int32
+  reviews_last_30_days : Int32
+  tags : Array[@types.TagSummary]
+  daily_activity : Array[@types.DailyActivity]
+  hardest_cards : Array[HardestCardSummary]
+  flagged_cards : Array[FlaggedCardSummary]
+}
+pub fn StudyStats::to_wire_json(Self) -> @json.Json
+
+// Type aliases
+
+// Traits

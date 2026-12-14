@@ -1,0 +1,23 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "jmorrell/mooncards_core/fsrs"
+
+import {
+  "jmorrell/mooncards_core/types",
+}
+
+// Values
+pub fn apply_fsrs_rating(@types.CardRecord, @types.Rating, Int64) -> @types.CardRecord
+
+pub fn format_days(Int32) -> String
+
+pub fn outcomes(@types.CardRecord, Int64) -> Array[@types.CardRecord]
+
+pub fn preview_intervals(@types.CardRecord, Int64) -> Map[String, String]
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

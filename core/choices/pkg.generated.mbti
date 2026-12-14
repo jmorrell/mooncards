@@ -1,0 +1,23 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "jmorrell/mooncards_core/choices"
+
+import {
+  "jmorrell/mooncards_core/types",
+}
+
+// Values
+pub const DISTRACTORS : Int32 = 3
+
+pub const SHORT_ANSWER_MAX : Int32 = 80
+
+pub fn build_choice_options(@types.CardRecord, Array[@types.CardRecord], Bool, Int64) -> Array[@types.ChoiceOption]?
+
+pub fn is_short_answer(String) -> Bool
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

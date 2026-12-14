@@ -1,0 +1,109 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "jmorrell/mooncards_core/worker_logic"
+
+import {
+  "jmorrell/mooncards_core/types",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn build_chat_system_prompt(String) -> String
+
+pub fn check_review_timestamp(String?, String?, Int64) -> ReviewCheck
+
+pub fn extract_bearer_token(String?, String?, String?) -> String?
+
+pub fn filter_and_paginate_cards(Array[@types.CardRecord], String?, Array[String], Bool?, String, Int32, Int32, Int64) -> PaginatedCards
+
+pub fn format_card_markdown(@types.CardRecord) -> String
+
+pub fn format_web_search_results(String, Int32) -> (String, Array[@types.ChatSource])
+
+pub fn parse_api_key_lookup(String) -> String?
+
+pub fn parse_card_create_json(@json.Json) -> Result[ValidatedCardCreate, String]
+
+pub fn parse_card_patch_json(@json.Json) -> Result[ValidatedCardPatch, String]
+
+pub fn parse_chat_request_json(@json.Json) -> Result[@types.ChatRequest, String]
+
+pub fn parse_pbkdf2_hash(String) -> (Int32, String, String)?
+
+pub fn parse_sync_request_json(@json.Json) -> Result[@types.SyncRequest, String]
+
+pub fn parse_workers_ai_response(String, String) -> Result[ParsedAiCompletion, String]
+
+pub fn select_due_cards(Array[@types.CardRecord], Int32, Array[String], Bool, Int64) -> DueCardsResult
+
+pub fn validate_auth_credentials(String, String, Bool) -> Result[(String, String), String]
+
+pub fn validate_password_change(String, String) -> Result[Unit, String]
+
+pub fn validate_profile_patch(String?, String?, @types.CardStyle, String) -> (@types.CardStyle, String)
+
+pub fn validate_session_payload(String, Int64) -> Int32?
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct DueCardsResult {
+  cards : Array[@types.CardRecord]
+  due_total : Int32
+  new_total : Int32
+}
+pub fn DueCardsResult::to_wire_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct PaginatedCards {
+  cards : Array[@types.CardRecord]
+  total : Int32
+  page : Int32
+  per_page : Int32
+}
+pub fn PaginatedCards::to_wire_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ParsedAiCompletion {
+  text : String
+  calls : Array[ParsedToolCall]
+}
+pub fn ParsedAiCompletion::to_wire_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ParsedToolCall {
+  id : String
+  name : String
+  arguments_json : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ReviewCheck {
+  Proceed(Int64)
+  Stale
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ValidatedCardCreate {
+  uuid : String?
+  front : String
+  back : String
+  context : @types.ContextPatch
+  tags : Array[String]
+  flagged : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ValidatedCardPatch {
+  uuid : String?
+  front : String?
+  back : String?
+  context : @types.ContextPatch
+  tags : Array[String]?
+  flagged : Bool?
+}
+
+// Type aliases
+
+// Traits

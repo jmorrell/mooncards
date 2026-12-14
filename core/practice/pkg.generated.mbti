@@ -1,0 +1,45 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "jmorrell/mooncards_core/practice"
+
+import {
+  "jmorrell/mooncards_core/types",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn build_study_session(Array[@types.CardRecord], @types.PracticeConfig, Int64, Bool, Int64) -> StudySession
+
+pub fn compute_tag_summaries(Array[@types.CardRecord], Int64, sort_by_ready? : Bool) -> Array[@types.TagSummary]
+
+pub fn filter_cards_search(Array[@types.CardRecord], String, Int64) -> Array[@types.CardRecord]
+
+pub fn ready_count(Array[@types.CardRecord], @types.PracticeConfig, Int64) -> Int32
+
+pub fn select_practice_cards(Array[@types.CardRecord], @types.PracticeConfig, Int64, Bool, Int64) -> Array[@types.CardRecord]
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct SessionItem {
+  card_uuid : String
+  reversed : Bool
+  choice : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct StudySession {
+  items : Array[SessionItem]
+  tags : Array[String]
+  again_count : Int32
+  hard_count : Int32
+  good_count : Int32
+  easy_count : Int32
+  finished : Bool
+}
+pub fn StudySession::advance(Self, @types.Rating) -> Self
+pub fn StudySession::completed(Self) -> Int32
+
+// Type aliases
+
+// Traits

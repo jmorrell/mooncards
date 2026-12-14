@@ -1,0 +1,17 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "jmorrell/mooncards_core/starter"
+
+import {
+  "jmorrell/mooncards_core/types",
+}
+
+// Values
+pub fn mexico_starter_cards() -> Array[@types.StarterCardInput]
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits
