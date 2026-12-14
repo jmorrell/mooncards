@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import {
-    cardBucket,
+    computeStudyStats,
     practiceBuildSession,
     type CardRecord,
     type CardStyle,
@@ -97,14 +97,7 @@
     Array.from(new Set(cards.flatMap((card) => card.tags))).sort((a, b) => a.localeCompare(b)),
   );
 
-  let dueCount = $derived.by(() => {
-    const now = Date.now();
-    let count = 0;
-    for (const card of cards) {
-      if (cardBucket(card, now) === 'due') count += 1;
-    }
-    return count;
-  });
+  let dueCount = $derived(computeStudyStats(cards, [], Date.now()).due_now);
 
   let activeChatCard = $derived(
     chatCard ? (cards.find((card) => card.uuid === chatCard!.uuid) ?? chatCard) : null,

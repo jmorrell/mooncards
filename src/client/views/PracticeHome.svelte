@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Flame, LoaderCircle, Play, Sparkles, WifiOff } from 'lucide-svelte';
   import {
-    cardBucket,
+    computeStudyStats,
     computeTagSummaries,
     practiceReadyCount,
     type CardRecord,
@@ -83,15 +83,13 @@
   );
 
   const counts = $derived.by(() => {
-    const now = Date.now();
-    let due = 0;
-    let fresh = 0;
-    for (const card of poolCards) {
-      const bucket = cardBucket(card, now);
-      if (bucket === 'due') due += 1;
-      else if (bucket === 'new') fresh += 1;
-    }
-    return { due, fresh, total: poolCards.length };
+    const stats = computeStudyStats(poolCards, [], Date.now());
+    return {
+      due: stats.due_now,
+      fresh: stats.new_cards,
+      scheduled: stats.scheduled_cards,
+      total: stats.total_cards,
+    };
   });
 
   // Subtle recent activity pill: active days among the last 7 UTC days.
