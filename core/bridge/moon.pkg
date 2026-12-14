@@ -1,0 +1,18 @@
+import {
+  "jmorrell/mooncards_core/types",
+  "jmorrell/mooncards_core/fsrs",
+  "jmorrell/mooncards_core/starter",
+  "jmorrell/mooncards_core/choices",
+  "jmorrell/mooncards_core/practice",
+  "jmorrell/mooncards_core/sync",
+  "jmorrell/mooncards_core/worker_logic",
+  "moonbitlang/core/json",
+  "moonbitlang/core/encoding/utf8",
+}
+
+pkgtype(kind: "foreign_library")
+
+options(
+  targets: { "bridge_js.mbt": [ "js" ], "bridge_native.mbt": [ "native" ] },
+  link: { "js": { "format": "esm" } },
+)
