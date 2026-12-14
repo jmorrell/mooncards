@@ -1,53 +1,84 @@
-import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { Miniflare } from 'miniflare';
+import { rolldown } from 'rolldown';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('cloudflare:workers', () => ({
+  DurableObject: class {
+    ctx: unknown;
+    env: unknown;
+    constructor(ctx: unknown, env: unknown) {
+      this.ctx = ctx;
+      this.env = env;
+    }
+  },
+}));
 import { runCardChat } from '../src/worker/chat.js';
 import { createCard, getAllActiveCards, getCardByUuid } from '../src/worker/db.js';
-import type { AuthUser, Env } from '../src/worker/env.js';
-import { createApp } from '../src/worker/index.js';
+import type { AuthUser, DoEnv } from '../src/worker/env.js';
+import { createDoApp } from '../src/worker/index.js';
 import { createMcpServer } from '../src/worker/mcp.js';
+import { initSchema } from '../src/worker/sql.js';
+import type { SqlRunResult, SqlStore } from '../src/worker/sql.js';
 import type { ChatRequest, SyncResponse } from '../src/shared/core.js';
+
+class NodeSqliteStore implements SqlStore {
+  private readonly db: DatabaseSync;
+
+  constructor() {
+    this.db = new DatabaseSync(':memory:');
+    initSchema(this);
+  }
+
+  private normalizeParams(params: unknown[]): Array<string | number | bigint | null | Uint8Array> {
+    return params.map((p) => {
+      if (p === undefined) return null;
+      if (typeof p === 'boolean') return p ? 1 : 0;
+      return p as string | number | bigint | null | Uint8Array;
+    });
+  }
+
+  first<T = Record<string, unknown>>(sql: string, ...params: unknown[]): T | null {
+    const row = this.db.prepare(sql).get(...this.normalizeParams(params));
+    return (row as T | undefined) ?? null;
+  }
+
+  all<T = Record<string, unknown>>(sql: string, ...params: unknown[]): T[] {
+    return this.db.prepare(sql).all(...this.normalizeParams(params)) as T[];
+  }
+
+  run(sql: string, ...params: unknown[]): SqlRunResult {
+    const result = this.db.prepare(sql).run(...this.normalizeParams(params));
+    return {
+      lastRowId: Number(result.lastInsertRowid),
+      changes: Number(result.changes),
+    };
+  }
+
+  exec(sql: string): void {
+    this.db.exec(sql);
+  }
+
+  close(): void {
+    this.db.close();
+  }
+}
 
 const run = vi.fn<(model: string, input: Record<string, unknown>) => Promise<unknown>>();
 const websearch = vi.fn<
   (options: { gatewayId: string; query: string; limit: number }) => Promise<unknown>
 >();
 
-describe('Moon Cards Worker + D1 integration', () => {
-  const mf = new Miniflare({
-    workers: [
-      {
-        config: {
-          name: 'test',
-          compatibilityDate: '2025-03-10',
-          manifest: {
-            mainModule: 'test.js',
-            modules: { 'test.js': { type: 'esm', contents: 'export default {}' } },
-          },
-          env: { DB: { type: 'd1', id: 'test' } },
-        },
-      },
-    ],
-  });
-
-  let db: D1Database;
-  let env: Env;
-  const app = createApp();
-
-  beforeAll(async () => {
-    db = await mf.getD1Database('DB');
-    env = {
-      DB: db,
-      AI: { run, websearch } as unknown as Ai,
-      MCP_API_KEY: 'test-only',
-    };
-    const sql = readFileSync('migrations/0001_init.sql', 'utf8');
-    for (const stmt of sql.split(';').filter((s) => s.trim())) {
-      await db.prepare(stmt).run();
-    }
-  }, 20000);
+describe('Moon Cards Worker + SQLite SqlStore integration', () => {
+  const sql = new NodeSqliteStore();
+  const env: DoEnv = {
+    SQL: sql,
+    AI: { run, websearch } as unknown as Ai,
+    MCP_API_KEY: 'test-only',
+  };
+  const app = createDoApp();
 
   beforeEach(async () => {
     run.mockReset();
@@ -62,11 +93,11 @@ describe('Moon Cards Worker + D1 integration', () => {
       'oauth_clients',
       'users',
     ]) {
-      await db.prepare(`DELETE FROM ${table}`).run();
+      sql.run(`DELETE FROM ${table}`);
     }
   });
 
-  afterAll(() => mf.dispose());
+  afterAll(() => sql.close());
 
   async function request(
     path: string,
@@ -93,25 +124,32 @@ describe('Moon Cards Worker + D1 integration', () => {
   }
 
   async function seedTwoUsers() {
-    await db
-      .prepare(
-        `INSERT INTO users (username, password_hash, created_at)
-         VALUES ('one', 'unused', '2026'), ('two', 'unused', '2026')`,
-      )
-      .run();
-    const { results } = await db
-      .prepare('SELECT id, username FROM users ORDER BY id ASC')
-      .all<{ id: number; username: string }>();
-    const one = results.find((row) => row.username === 'one')!;
-    const two = results.find((row) => row.username === 'two')!;
+    sql.run(
+      `INSERT INTO users (username, password_hash, created_at)
+       VALUES ('one', 'unused', '2026'), ('two', 'unused', '2026')`,
+    );
+    const users = sql.all<{ id: number; username: string }>(
+      'SELECT id, username FROM users ORDER BY id ASC',
+    );
+    const one = users.find((row) => row.username === 'one')!;
+    const two = users.find((row) => row.username === 'two')!;
     return { oneId: one.id, twoId: two.id };
   }
 
   it('supports health, auth setup/login, session cookies, API keys, and Bearer auth', async () => {
     const health = await request('/health');
     expect(health.status).toBe(200);
-    const healthBody = (await health.json()) as { ok: boolean; service: string; time: string };
-    expect(healthBody).toMatchObject({ ok: true, service: 'moon-cards' });
+    const healthBody = (await health.json()) as {
+      ok: boolean;
+      service: string;
+      storage: string;
+      time: string;
+    };
+    expect(healthBody).toMatchObject({
+      ok: true,
+      service: 'moon-cards',
+      storage: 'durable-object-sqlite',
+    });
     expect(Number.isNaN(Date.parse(healthBody.time))).toBe(false);
 
     const statusBefore = await request('/api/auth/status');
@@ -479,17 +517,15 @@ describe('Moon Cards Worker + D1 integration', () => {
 
   it('exposes MCP Streamable HTTP tools with Moon Cards branding', async () => {
     await setupAccount();
-    const row = await db
-      .prepare('SELECT id, username, card_style, speech_lang FROM users LIMIT 1')
-      .first<{
-        id: number;
-        username: string;
-        card_style: 'sans' | 'serif' | 'mono';
-        speech_lang: string;
-      }>();
+    const row = sql.first<{
+      id: number;
+      username: string;
+      card_style: 'sans' | 'serif' | 'mono';
+      speech_lang: string;
+    }>('SELECT id, username, card_style, speech_lang FROM users LIMIT 1');
     const user: AuthUser = { ...row!, authMethod: 'api_key' };
 
-    const server = createMcpServer(db, user);
+    const server = createMcpServer(sql, user);
     const client = new Client({ name: 'test', version: '1' });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     await server.connect(serverTransport);
@@ -594,7 +630,7 @@ describe('Moon Cards Worker + D1 integration', () => {
 
     it('prefers the stored card, grounds via web_search on the primary model, and forwards tool call IDs', async () => {
       const { oneId } = await seedTwoUsers();
-      await createCard(db, oneId, chatCard);
+      await createCard(sql, oneId, chatCard);
 
       run
         .mockResolvedValueOnce({
@@ -741,9 +777,9 @@ describe('Moon Cards Worker + D1 integration', () => {
 
     it('executes validated tools in order and keeps card writes user-scoped', async () => {
       const { oneId, twoId } = await seedTwoUsers();
-      await createCard(db, oneId, chatCard);
-      await createCard(db, oneId, { ...chatCard, uuid: 'extra' });
-      await createCard(db, twoId, { ...chatCard, uuid: 'other', front: 'Private' });
+      await createCard(sql, oneId, chatCard);
+      await createCard(sql, oneId, { ...chatCard, uuid: 'extra' });
+      await createCard(sql, twoId, { ...chatCard, uuid: 'other', front: 'Private' });
 
       run
         .mockResolvedValueOnce({
@@ -770,10 +806,10 @@ describe('Moon Cards Worker + D1 integration', () => {
         { type: 'create_card', card: { front: 'Órale', back: 'Wow', context: 'CDMX' } },
         { type: 'delete_card', uuid: 'extra' },
       ]);
-      expect(await getAllActiveCards(db, oneId)).toHaveLength(2);
-      expect(await getAllActiveCards(db, twoId)).toHaveLength(1);
-      expect(await getCardByUuid(db, twoId, 'other')).not.toBeNull();
-      expect(await getCardByUuid(db, oneId, 'extra')).toBeNull();
+      expect(await getAllActiveCards(sql, oneId)).toHaveLength(2);
+      expect(await getAllActiveCards(sql, twoId)).toHaveLength(1);
+      expect(await getCardByUuid(sql, twoId, 'other')).not.toBeNull();
+      expect(await getCardByUuid(sql, oneId, 'extra')).toBeNull();
 
       const secondInput = run.mock.calls[1][1] as {
         messages: Array<{ role: string; name?: string; content: string }>;
@@ -793,7 +829,7 @@ describe('Moon Cards Worker + D1 integration', () => {
       expect(run).toHaveBeenCalledTimes(6);
       expect(result.actions).toHaveLength(1);
       expect(result.reply).toBe('I reached the tool limit. Please narrow your question.');
-      expect(await getAllActiveCards(db, oneId)).toHaveLength(1);
+      expect(await getAllActiveCards(sql, oneId)).toHaveLength(1);
 
       const sixthInput = run.mock.calls[5][1] as {
         tools?: unknown;
@@ -817,9 +853,153 @@ describe('Moon Cards Worker + D1 integration', () => {
       expect(result.actions).toHaveLength(1);
       expect(result.mutated).toBe(true);
       expect(result.reply).toContain('saved');
-      const cards = await getAllActiveCards(db, oneId);
+      const cards = await getAllActiveCards(sql, oneId);
       expect(cards).toHaveLength(1);
       expect(cards[0].context).toContain('offline');
+    });
+  });
+});
+
+describe('MoonCardsDO SQLite Durable Object (live Miniflare/workerd)', () => {
+  let mf: Miniflare;
+
+  beforeAll(async () => {
+    const bundle = await rolldown({
+      input: 'src/worker/index.ts',
+      platform: 'neutral',
+      resolve: { mainFields: ['module', 'main'] },
+      external: ['cloudflare:workers'],
+    });
+    const { output } = await bundle.generate({ format: 'esm' });
+    await bundle.close();
+    const chunk = output.find((item) => item.type === 'chunk' && item.isEntry);
+    if (!chunk || chunk.type !== 'chunk') {
+      throw new Error('Failed to bundle worker entry');
+    }
+
+    mf = new Miniflare({
+      workers: [
+        {
+          config: {
+            name: 'mooncards-do-test',
+            compatibilityDate: '2025-03-10',
+            compatibilityFlags: ['nodejs_compat'],
+            manifest: {
+              mainModule: chunk.fileName,
+              modules: {
+                [chunk.fileName]: { type: 'esm', contents: chunk.code },
+              },
+            },
+            exports: {
+              MoonCardsDO: { type: 'durable-object', storage: 'sqlite' },
+            },
+            env: {
+              MOONCARDS_DO: {
+                type: 'durable-object',
+                worker: 'mooncards-do-test',
+                exportName: 'MoonCardsDO',
+              },
+            },
+          },
+        },
+      ],
+    });
+  }, 30000);
+
+  afterAll(async () => {
+    await mf?.dispose();
+  });
+
+  it('initializes SQLite schema and persists auth, cards, and sync across requests inside workerd', async () => {
+    const healthRes = await mf.dispatchFetch('http://localhost/health');
+    expect(healthRes.status).toBe(200);
+    expect(await healthRes.json()).toMatchObject({
+      ok: true,
+      service: 'moon-cards',
+      storage: 'durable-object-sqlite',
+    });
+
+    const setupRes = await mf.dispatchFetch('http://localhost/api/auth/setup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'alice', password: 'secret1' }),
+    });
+    expect(setupRes.status).toBe(201);
+    const setCookie = setupRes.headers.get('set-cookie');
+    expect(setCookie).toContain('mooncards_session=');
+    const cookie = setCookie!.split(';')[0];
+
+    const createRes = await mf.dispatchFetch('http://localhost/api/v1/cards.json', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        front: 'Hola',
+        back: 'Hello',
+        context: ' greeting ',
+        tags: ['Spanish'],
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const createdBody = (await createRes.json()) as { card: { uuid: string } };
+    expect(createdBody.card.uuid).toBeTruthy();
+
+    const syncRes = await mf.dispatchFetch('http://localhost/api/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        mutations: [
+          {
+            id: 'do-m1',
+            type: 'create',
+            card_uuid: 'do-local-1',
+            front: 'Chido',
+            back: 'Cool',
+            tags: ['Slang'],
+            context: ' México ',
+            timestamp: '2026-01-01T00:00:00.000Z',
+          },
+        ],
+        reviews: [
+          {
+            client_review_id: 'do-rev-1',
+            card_uuid: 'do-local-1',
+            rating: 'Good',
+            mode: 'flashcard',
+            reviewed_at: new Date().toISOString(),
+          },
+        ],
+      }),
+    });
+    expect(syncRes.status).toBe(200);
+    const syncBody = (await syncRes.json()) as SyncResponse;
+    expect(syncBody.applied_mutations).toBe(1);
+    expect(syncBody.applied_reviews).toBe(1);
+    expect(syncBody.cards).toHaveLength(2);
+
+    // Fresh request proves state persisted in the real SQLite-backed Durable Object
+    const listRes = await mf.dispatchFetch('http://localhost/api/v1/cards.json', {
+      headers: { Cookie: cookie },
+    });
+    expect(listRes.status).toBe(200);
+    const listBody = (await listRes.json()) as {
+      total: number;
+      cards: Array<{ uuid: string; front: string; context: string | null; times_reviewed: number }>;
+    };
+    expect(listBody.total).toBe(2);
+    const synced = listBody.cards.find((card) => card.uuid === 'do-local-1');
+    expect(synced).toMatchObject({
+      front: 'Chido',
+      context: 'México',
+      times_reviewed: 1,
+    });
+
+    const statusRes = await mf.dispatchFetch('http://localhost/api/auth/status', {
+      headers: { Cookie: cookie },
+    });
+    expect(await statusRes.json()).toMatchObject({
+      initialized: true,
+      authenticated: true,
+      user: { username: 'alice' },
     });
   });
 });

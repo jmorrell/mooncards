@@ -39,7 +39,7 @@ import {
   type CardStyle,
   type SyncRequest,
 } from '../shared/core.js';
-import type { AuthUser, Env } from './env.js';
+import type { AuthUser, DoEnv } from './env.js';
 
 type AppVariables = {
   user: AuthUser;
@@ -50,14 +50,12 @@ function errorMessage(err: unknown, fallback: string): string {
 }
 
 export function createApiRouter() {
-  const api = new Hono<{ Bindings: Env; Variables: AppVariables }>();
+  const api = new Hono<{ Bindings: DoEnv; Variables: AppVariables }>();
 
   // --- Auth endpoints (public) ---
 
   api.get('/auth/status', async (c) => {
-    const countRow = await c.env.DB.prepare('SELECT COUNT(*) as cnt FROM users').first<{
-      cnt: number;
-    }>();
+    const countRow = c.env.SQL.first<{ cnt: number }>('SELECT COUNT(*) as cnt FROM users');
     const initialized = (countRow?.cnt ?? 0) > 0;
     const user = initialized ? await authenticateRequest(c) : null;
     return c.json({
@@ -74,9 +72,7 @@ export function createApiRouter() {
   });
 
   api.post('/auth/setup', async (c) => {
-    const countRow = await c.env.DB.prepare('SELECT COUNT(*) as cnt FROM users').first<{
-      cnt: number;
-    }>();
+    const countRow = c.env.SQL.first<{ cnt: number }>('SELECT COUNT(*) as cnt FROM users');
     if ((countRow?.cnt ?? 0) > 0) {
       return c.json({ error: 'Account already initialized. Please log in.' }, 403);
     }
@@ -97,14 +93,16 @@ export function createApiRouter() {
 
     const passwordHash = await hashPassword(credentials.password);
     const now = new Date().toISOString();
-    const res = await c.env.DB.prepare(
+    const res = c.env.SQL.run(
       `INSERT INTO users (username, password_hash, card_style, speech_lang, created_at, last_login)
        VALUES (?, ?, 'sans', 'es-MX', ?, ?)`,
-    )
-      .bind(credentials.username, passwordHash, now, now)
-      .run();
+      credentials.username,
+      passwordHash,
+      now,
+      now,
+    );
 
-    const userId = Number(res.meta.last_row_id);
+    const userId = res.lastRowId;
     const token = await createSessionToken(c.env, userId);
     setSessionCookie(c, token);
 
@@ -132,25 +130,26 @@ export function createApiRouter() {
       return c.json({ error: errorMessage(err, 'Invalid username or password.') }, 400);
     }
 
-    const row = await c.env.DB.prepare(
+    const row = c.env.SQL.first<{
+      id: number;
+      username: string;
+      password_hash: string;
+      card_style: CardStyle;
+      speech_lang: string;
+    }>(
       'SELECT id, username, password_hash, card_style, speech_lang FROM users WHERE username = ?',
-    )
-      .bind(credentials.username)
-      .first<{
-        id: number;
-        username: string;
-        password_hash: string;
-        card_style: CardStyle;
-        speech_lang: string;
-      }>();
+      credentials.username,
+    );
 
     if (!row || !(await verifyPassword(credentials.password, row.password_hash))) {
       return c.json({ error: 'Invalid username or password.' }, 401);
     }
 
-    await c.env.DB.prepare('UPDATE users SET last_login = ? WHERE id = ?')
-      .bind(new Date().toISOString(), row.id)
-      .run();
+    c.env.SQL.run(
+      'UPDATE users SET last_login = ? WHERE id = ?',
+      new Date().toISOString(),
+      row.id,
+    );
 
     const token = await createSessionToken(c.env, row.id);
     setSessionCookie(c, token);
@@ -213,9 +212,12 @@ export function createApiRouter() {
       current_lang: user.speech_lang,
     });
 
-    await c.env.DB.prepare('UPDATE users SET card_style = ?, speech_lang = ? WHERE id = ?')
-      .bind(profile.card_style, profile.speech_lang, user.id)
-      .run();
+    c.env.SQL.run(
+      'UPDATE users SET card_style = ?, speech_lang = ? WHERE id = ?',
+      profile.card_style,
+      profile.speech_lang,
+      user.id,
+    );
 
     return c.json({
       user: {
@@ -237,23 +239,22 @@ export function createApiRouter() {
       return c.json({ error: errorMessage(err, 'New password must be at least 6 characters.') }, 400);
     }
 
-    const row = await c.env.DB.prepare('SELECT password_hash FROM users WHERE id = ?')
-      .bind(user.id)
-      .first<{ password_hash: string }>();
+    const row = c.env.SQL.first<{ password_hash: string }>(
+      'SELECT password_hash FROM users WHERE id = ?',
+      user.id,
+    );
     if (!row || !(await verifyPassword(body?.current_password ?? '', row.password_hash))) {
       return c.json({ error: 'Current password is incorrect.' }, 401);
     }
 
     const newHash = await hashPassword(body?.new_password ?? '');
-    await c.env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?')
-      .bind(newHash, user.id)
-      .run();
+    c.env.SQL.run('UPDATE users SET password_hash = ? WHERE id = ?', newHash, user.id);
     return c.json({ ok: true });
   });
 
   api.get('/keys', async (c) => {
     const user = c.get('user');
-    const keys = await listApiKeys(c.env.DB, user.id);
+    const keys = await listApiKeys(c.env.SQL, user.id);
     return c.json({ keys });
   });
 
@@ -263,7 +264,7 @@ export function createApiRouter() {
       .json<{ name?: string }>()
       .catch(() => ({ name: 'MCP Agent' }));
     const name = (body?.name || 'MCP Agent').trim().slice(0, 80);
-    const minted = await mintApiKey(c.env.DB, user.id, name);
+    const minted = await mintApiKey(c.env.SQL, user.id, name);
     return c.json(
       {
         api_key: minted.plaintext,
@@ -283,9 +284,7 @@ export function createApiRouter() {
     const user = c.get('user');
     const id = Number(c.req.param('id'));
     if (!Number.isFinite(id)) return c.json({ error: 'Invalid key id' }, 400);
-    await c.env.DB.prepare('DELETE FROM api_keys WHERE id = ? AND user_id = ?')
-      .bind(id, user.id)
-      .run();
+    c.env.SQL.run('DELETE FROM api_keys WHERE id = ? AND user_id = ?', id, user.id);
     return c.json({ ok: true });
   });
 
@@ -294,7 +293,7 @@ export function createApiRouter() {
   api.get('/sync', async (c) => {
     const user = c.get('user');
     const result = await processSync(
-      c.env.DB,
+      c.env.SQL,
       user.id,
       {
         username: user.username,
@@ -316,7 +315,7 @@ export function createApiRouter() {
       return c.json({ error: errorMessage(err, 'Invalid sync payload or card context.') }, 400);
     }
     const result = await processSync(
-      c.env.DB,
+      c.env.SQL,
       user.id,
       {
         username: user.username,
@@ -330,13 +329,13 @@ export function createApiRouter() {
 
   api.get('/stats', async (c) => {
     const user = c.get('user');
-    const stats = await getStudyStats(c.env.DB, user.id);
+    const stats = await getStudyStats(c.env.SQL, user.id);
     return c.json(stats);
   });
 
   api.post('/starter-deck', async (c) => {
     const user = c.get('user');
-    const result = await bulkCreateCards(c.env.DB, user.id, starterDeck(), {
+    const result = await bulkCreateCards(c.env.SQL, user.id, starterDeck(), {
       skipDuplicates: true,
     });
     return c.json({
@@ -362,7 +361,7 @@ export function createApiRouter() {
     const page = Number(c.req.query('page') || '1') || 1;
     const perPage = Number(c.req.query('per_page') || '50') || 50;
 
-    const res = await listCards(c.env.DB, user.id, { search, tags, flagged, page, perPage });
+    const res = await listCards(c.env.SQL, user.id, { search, tags, flagged, page, perPage });
     return c.json(res);
   });
 
@@ -378,7 +377,7 @@ export function createApiRouter() {
         400,
       );
     }
-    const card = await createCard(c.env.DB, user.id, createInputFromValidated(parsed));
+    const card = await createCard(c.env.SQL, user.id, createInputFromValidated(parsed));
     return c.json({ card }, 201);
   });
 
@@ -387,7 +386,7 @@ export function createApiRouter() {
     const param = c.req.param('uuidWithExt');
     const isMd = param.endsWith('.md');
     const uuid = param.replace(/\.(json|md)$/, '');
-    const found = await getCardByUuid(c.env.DB, user.id, uuid);
+    const found = await getCardByUuid(c.env.SQL, user.id, uuid);
     if (!found) return c.json({ error: 'Card not found' }, 404);
 
     if (isMd) {
@@ -410,7 +409,7 @@ export function createApiRouter() {
     if (!uuid) return c.json({ error: 'Card UUID is required.' }, 400);
 
     const updated = await updateCard(
-      c.env.DB,
+      c.env.SQL,
       user.id,
       uuid,
       updatePatchFromValidated(parsed),
@@ -422,14 +421,14 @@ export function createApiRouter() {
   api.delete('/v1/cards/:uuidWithExt', async (c) => {
     const user = c.get('user');
     const uuid = c.req.param('uuidWithExt').replace(/\.json$/, '');
-    const ok = await deleteCard(c.env.DB, user.id, uuid);
+    const ok = await deleteCard(c.env.SQL, user.id, uuid);
     if (!ok) return c.json({ error: 'Card not found' }, 404);
     return c.json({ ok: true });
   });
 
   api.get('/v1/tags.json', async (c) => {
     const user = c.get('user');
-    const cards = await getAllActiveCards(c.env.DB, user.id);
+    const cards = await getAllActiveCards(c.env.SQL, user.id);
     const summaries = computeTagSummaries(cards, Date.now());
     return c.json({
       tags: summaries.map((t) => t.name),
@@ -445,7 +444,7 @@ export function createApiRouter() {
     const includeNew =
       c.req.query('include_new') !== '0' && c.req.query('include_new') !== 'false';
 
-    const res = await selectDueCards(c.env.DB, user.id, { limit, tags, includeNew });
+    const res = await selectDueCards(c.env.SQL, user.id, { limit, tags, includeNew });
     return c.json(res);
   });
 
@@ -464,7 +463,7 @@ export function createApiRouter() {
       return c.json({ error: 'rating is required (Again, Hard, Good, Easy)' }, 400);
     }
 
-    const outcome = await applyReviewToDb(c.env.DB, user.id, uuid, body.rating, {
+    const outcome = await applyReviewToDb(c.env.SQL, user.id, uuid, body.rating, {
       reviewedAt: body.reviewed_at,
       mode: body.mode,
       clientReviewId: body.client_review_id,

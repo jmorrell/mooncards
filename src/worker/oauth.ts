@@ -7,7 +7,7 @@ import {
   setSessionCookie,
   verifyPassword,
 } from './auth.js';
-import type { Env } from './env.js';
+import type { DoEnv } from './env.js';
 
 function randomToken(bytes = 24): string {
   const buf = new Uint8Array(bytes);
@@ -146,7 +146,7 @@ function renderAuthorizePage(params: {
 </html>`;
 }
 
-export function registerOAuthRoutes(app: Hono<{ Bindings: Env }>) {
+export function registerOAuthRoutes(app: Hono<{ Bindings: DoEnv }>) {
   const oauthCors = cors({
     origin: '*',
     allowMethods: ['GET', 'POST', 'OPTIONS'],
@@ -227,12 +227,15 @@ export function registerOAuthRoutes(app: Hono<{ Bindings: Env }>) {
     const clientName = (body.client_name || 'MCP Client').trim().slice(0, 80);
     const now = new Date().toISOString();
 
-    await c.env.DB.prepare(
+    c.env.SQL.run(
       `INSERT INTO oauth_clients (client_id, client_name, redirect_uris_json, token_endpoint_auth_method, created_at)
        VALUES (?, ?, ?, ?, ?)`,
-    )
-      .bind(clientId, clientName, JSON.stringify(validUris), 'none', now)
-      .run();
+      clientId,
+      clientName,
+      JSON.stringify(validUris),
+      'none',
+      now,
+    );
 
     return c.json(
       {
@@ -265,11 +268,14 @@ export function registerOAuthRoutes(app: Hono<{ Bindings: Env }>) {
       return c.text('Only PKCE S256 is supported.', 400);
     }
 
-    const client = await c.env.DB.prepare(
+    const client = c.env.SQL.first<{
+      client_id: string;
+      client_name: string;
+      redirect_uris_json: string;
+    }>(
       'SELECT client_id, client_name, redirect_uris_json FROM oauth_clients WHERE client_id = ?',
-    )
-      .bind(clientId)
-      .first<{ client_id: string; client_name: string; redirect_uris_json: string }>();
+      clientId,
+    );
 
     if (!client) {
       return c.text('Unknown OAuth client_id.', 400);
@@ -307,11 +313,14 @@ export function registerOAuthRoutes(app: Hono<{ Bindings: Env }>) {
     const scope = String(form.scope || 'cards:read cards:write');
     const decision = String(form.decision || '');
 
-    const client = await c.env.DB.prepare(
+    const client = c.env.SQL.first<{
+      client_id: string;
+      client_name: string;
+      redirect_uris_json: string;
+    }>(
       'SELECT client_id, client_name, redirect_uris_json FROM oauth_clients WHERE client_id = ?',
-    )
-      .bind(clientId)
-      .first<{ client_id: string; client_name: string; redirect_uris_json: string }>();
+      clientId,
+    );
 
     if (!client) return c.text('Unknown OAuth client_id.', 400);
     const allowedUris: string[] = JSON.parse(client.redirect_uris_json);
@@ -331,11 +340,10 @@ export function registerOAuthRoutes(app: Hono<{ Bindings: Env }>) {
     } else {
       const username = String(form.username || '').trim();
       const password = String(form.password || '');
-      const row = await c.env.DB.prepare(
+      const row = c.env.SQL.first<{ id: number; username: string; password_hash: string }>(
         'SELECT id, username, password_hash FROM users WHERE username = ?',
-      )
-        .bind(username)
-        .first<{ id: number; username: string; password_hash: string }>();
+        username,
+      );
 
       if (!row || !(await verifyPassword(password, row.password_hash))) {
         return c.html(
@@ -363,22 +371,19 @@ export function registerOAuthRoutes(app: Hono<{ Bindings: Env }>) {
     const now = new Date();
     const expiresAt = new Date(now.getTime() + 10 * 60 * 1000).toISOString();
 
-    await c.env.DB.prepare(
+    c.env.SQL.run(
       `INSERT INTO oauth_codes (code, client_id, user_id, redirect_uri, code_challenge, code_challenge_method, scope, expires_at, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-      .bind(
-        code,
-        clientId,
-        userId,
-        redirectUri,
-        codeChallenge,
-        codeChallengeMethod,
-        scope,
-        expiresAt,
-        now.toISOString(),
-      )
-      .run();
+      code,
+      clientId,
+      userId,
+      redirectUri,
+      codeChallenge,
+      codeChallengeMethod,
+      scope,
+      expiresAt,
+      now.toISOString(),
+    );
 
     const target = new URL(redirectUri);
     target.searchParams.set('code', code);
@@ -423,23 +428,22 @@ export function registerOAuthRoutes(app: Hono<{ Bindings: Env }>) {
       );
     }
 
-    const row = await c.env.DB.prepare(
+    const row = c.env.SQL.first<{
+      code: string;
+      client_id: string;
+      client_name: string;
+      user_id: number;
+      redirect_uri: string;
+      code_challenge: string;
+      scope: string;
+      expires_at: string;
+    }>(
       `SELECT oc.*, c.client_name
        FROM oauth_codes oc
        JOIN oauth_clients c ON c.client_id = oc.client_id
        WHERE oc.code = ?`,
-    )
-      .bind(code)
-      .first<{
-        code: string;
-        client_id: string;
-        client_name: string;
-        user_id: number;
-        redirect_uri: string;
-        code_challenge: string;
-        scope: string;
-        expires_at: string;
-      }>();
+      code,
+    );
 
     if (!row) {
       return c.json(
@@ -449,7 +453,7 @@ export function registerOAuthRoutes(app: Hono<{ Bindings: Env }>) {
     }
 
     // Single-use: delete immediately
-    await c.env.DB.prepare('DELETE FROM oauth_codes WHERE code = ?').bind(code).run();
+    c.env.SQL.run('DELETE FROM oauth_codes WHERE code = ?', code);
 
     if (Date.parse(row.expires_at) < Date.now()) {
       return c.json({ error: 'invalid_grant', error_description: 'Authorization code expired' }, 400);
@@ -469,7 +473,7 @@ export function registerOAuthRoutes(app: Hono<{ Bindings: Env }>) {
       );
     }
 
-    const minted = await mintApiKey(c.env.DB, row.user_id, `${row.client_name} (OAuth)`);
+    const minted = await mintApiKey(c.env.SQL, row.user_id, `${row.client_name} (OAuth)`);
 
     return c.json(
       {

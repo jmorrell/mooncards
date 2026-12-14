@@ -1,5 +1,15 @@
+import type { SqlStore } from './sql.js';
+
 export interface Env {
-  DB: D1Database;
+  MOONCARDS_DO: DurableObjectNamespace;
+  AI: Ai;
+  ASSETS?: Fetcher;
+  AUTH_SECRET?: string;
+  MCP_API_KEY?: string;
+}
+
+export interface DoEnv {
+  SQL: SqlStore;
   AI: Ai;
   ASSETS?: Fetcher;
   AUTH_SECRET?: string;

@@ -25,6 +25,7 @@ import {
   type ValidatedCardCreate,
   type ValidatedCardPatch,
 } from '../shared/core.js';
+import type { SqlStore } from './sql.js';
 
 interface CardRow {
   id: number;
@@ -90,27 +91,24 @@ const CARD_SELECT_WITH_TAGS = `
   FROM cards c
 `;
 
-export async function getAllActiveCards(db: D1Database, userId: number): Promise<CardRecord[]> {
-  const { results } = await db
-    .prepare(
-      `${CARD_SELECT_WITH_TAGS} WHERE c.user_id = ? AND c.deleted_at IS NULL ORDER BY c.created_at DESC, c.id DESC`,
-    )
-    .bind(userId)
-    .all<CardRow>();
-  return results.map((r) => rowToCard(r));
+export async function getAllActiveCards(sql: SqlStore, userId: number): Promise<CardRecord[]> {
+  const rows = sql.all<CardRow>(
+    `${CARD_SELECT_WITH_TAGS} WHERE c.user_id = ? AND c.deleted_at IS NULL ORDER BY c.created_at DESC, c.id DESC`,
+    userId,
+  );
+  return rows.map((r) => rowToCard(r));
 }
 
 export async function getCardByUuid(
-  db: D1Database,
+  sql: SqlStore,
   userId: number,
   uuid: string,
 ): Promise<{ id: number; card: CardRecord } | null> {
-  const row = await db
-    .prepare(
-      `${CARD_SELECT_WITH_TAGS} WHERE c.user_id = ? AND c.card_uuid = ? AND c.deleted_at IS NULL`,
-    )
-    .bind(userId, uuid)
-    .first<CardRow>();
+  const row = sql.first<CardRow>(
+    `${CARD_SELECT_WITH_TAGS} WHERE c.user_id = ? AND c.card_uuid = ? AND c.deleted_at IS NULL`,
+    userId,
+    uuid,
+  );
   if (!row) return null;
   return { id: row.id, card: rowToCard(row) };
 }
@@ -120,28 +118,23 @@ function tagsFromInput(rawTags: string[] | string): string[] {
 }
 
 export async function setCardTags(
-  db: D1Database,
+  sql: SqlStore,
   userId: number,
   cardId: number,
   rawTags: string[] | string,
 ): Promise<string[]> {
   const tags = tagsFromInput(rawTags);
-  await db.prepare('DELETE FROM card_tags WHERE card_id = ?').bind(cardId).run();
+  sql.run('DELETE FROM card_tags WHERE card_id = ?', cardId);
 
   for (const name of tags) {
-    await db
-      .prepare('INSERT OR IGNORE INTO tags (user_id, name) VALUES (?, ?)')
-      .bind(userId, name)
-      .run();
-    const tagRow = await db
-      .prepare('SELECT id FROM tags WHERE user_id = ? AND name = ?')
-      .bind(userId, name)
-      .first<{ id: number }>();
+    sql.run('INSERT OR IGNORE INTO tags (user_id, name) VALUES (?, ?)', userId, name);
+    const tagRow = sql.first<{ id: number }>(
+      'SELECT id FROM tags WHERE user_id = ? AND name = ?',
+      userId,
+      name,
+    );
     if (tagRow) {
-      await db
-        .prepare('INSERT OR IGNORE INTO card_tags (card_id, tag_id) VALUES (?, ?)')
-        .bind(cardId, tagRow.id)
-        .run();
+      sql.run('INSERT OR IGNORE INTO card_tags (card_id, tag_id) VALUES (?, ?)', cardId, tagRow.id);
     }
   }
   return tags;
@@ -168,7 +161,7 @@ export function createInputFromValidated(parsed: ValidatedCardCreate): CreateCar
 }
 
 export async function createCard(
-  db: D1Database,
+  sql: SqlStore,
   userId: number,
   input: CreateCardInput,
 ): Promise<CardRecord> {
@@ -179,49 +172,45 @@ export async function createCard(
   const flagged = input.flagged ? 1 : 0;
   const hasContext = input.context !== undefined;
 
-  const row = await db
-    .prepare(
-      `INSERT INTO cards (user_id, card_uuid, front, back, context, flagged, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(user_id, card_uuid) DO UPDATE SET
-         front = excluded.front, back = excluded.back, flagged = excluded.flagged,
-         context = CASE WHEN ? THEN excluded.context ELSE cards.context END,
-         deleted_at = NULL, updated_at = excluded.updated_at
-       RETURNING id`,
-    )
-    .bind(
-      userId,
-      uuid,
-      front,
-      back,
-      normalizeContext(input.context ?? null),
-      flagged,
-      now,
-      now,
-      Number(hasContext),
-    )
-    .first<{ id: number }>();
+  const row = sql.first<{ id: number }>(
+    `INSERT INTO cards (user_id, card_uuid, front, back, context, flagged, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id, card_uuid) DO UPDATE SET
+       front = excluded.front, back = excluded.back, flagged = excluded.flagged,
+       context = CASE WHEN ? THEN excluded.context ELSE cards.context END,
+       deleted_at = NULL, updated_at = excluded.updated_at
+     RETURNING id`,
+    userId,
+    uuid,
+    front,
+    back,
+    normalizeContext(input.context ?? null),
+    flagged,
+    now,
+    now,
+    Number(hasContext),
+  );
   if (!row) throw new Error('Failed to create card');
 
-  await setCardTags(db, userId, row.id, input.tags ?? []);
-  const created = await getCardByUuid(db, userId, uuid);
+  await setCardTags(sql, userId, row.id, input.tags ?? []);
+  const created = await getCardByUuid(sql, userId, uuid);
   if (!created) throw new Error('Failed to retrieve created card');
   return created.card;
 }
 
 export async function bulkCreateCards(
-  db: D1Database,
+  sql: SqlStore,
   userId: number,
   inputs: CreateCardInput[],
   options: { skipDuplicates?: boolean } = {},
 ): Promise<{ created: CardRecord[]; skipped: number }> {
   let existingFronts: Set<string> | null = null;
   if (options.skipDuplicates) {
-    const { results } = await db
-      .prepare('SELECT front FROM cards WHERE user_id = ? AND deleted_at IS NULL')
-      .bind(userId)
-      .all<{ front: string }>();
-    existingFronts = new Set(results.map((r) => r.front.trim().toLowerCase()));
+    const rows = sql.all<{ front: string }>(
+      'SELECT front FROM cards WHERE user_id = ? AND deleted_at IS NULL',
+      userId,
+    );
+    existingFronts = new Set(rows.map((r) => r.front.trim().toLowerCase()));
   }
 
   const created: CardRecord[] = [];
@@ -242,7 +231,7 @@ export async function bulkCreateCards(
       }
       existingFronts.add(key);
     }
-    const card = await createCard(db, userId, item);
+    const card = await createCard(sql, userId, item);
     created.push(card);
   }
 
@@ -270,7 +259,7 @@ export function updatePatchFromValidated(parsed: ValidatedCardPatch): UpdateCard
 }
 
 export async function updateCard(
-  db: D1Database,
+  sql: SqlStore,
   userId: number,
   uuid: string,
   patch: UpdateCardPatch,
@@ -290,49 +279,42 @@ export async function updateCard(
     ? normalizeContext(contextMode === 'clear' ? null : (patch.context ?? null))
     : null;
 
-  const found = await db
-    .prepare(
-      `UPDATE cards SET front = COALESCE(?, front), back = COALESCE(?, back),
-        flagged = COALESCE(?, flagged),
-        context = CASE WHEN ? THEN ? ELSE context END,
-        updated_at = ?
-       WHERE user_id = ? AND card_uuid = ? AND deleted_at IS NULL
-       RETURNING id`,
-    )
-    .bind(
-      patch.front?.trim() ?? null,
-      patch.back?.trim() ?? null,
-      patch.flagged === undefined || patch.flagged === null ? null : Number(patch.flagged),
-      Number(hasContext),
-      normalizedContext,
-      new Date().toISOString(),
-      userId,
-      uuid,
-    )
-    .first<{ id: number }>();
+  const found = sql.first<{ id: number }>(
+    `UPDATE cards SET front = COALESCE(?, front), back = COALESCE(?, back),
+      flagged = COALESCE(?, flagged),
+      context = CASE WHEN ? THEN ? ELSE context END,
+      updated_at = ?
+     WHERE user_id = ? AND card_uuid = ? AND deleted_at IS NULL
+     RETURNING id`,
+    patch.front?.trim() ?? null,
+    patch.back?.trim() ?? null,
+    patch.flagged === undefined || patch.flagged === null ? null : Number(patch.flagged),
+    Number(hasContext),
+    normalizedContext,
+    new Date().toISOString(),
+    userId,
+    uuid,
+  );
   if (!found) return null;
 
   if (patch.tags !== undefined && patch.tags !== null) {
-    await setCardTags(db, userId, found.id, patch.tags);
+    await setCardTags(sql, userId, found.id, patch.tags);
   }
 
-  const updated = await getCardByUuid(db, userId, uuid);
+  const updated = await getCardByUuid(sql, userId, uuid);
   return updated?.card ?? null;
 }
 
 export async function deleteCard(
-  db: D1Database,
+  sql: SqlStore,
   userId: number,
   uuid: string,
 ): Promise<boolean> {
-  const found = await getCardByUuid(db, userId, uuid);
+  const found = await getCardByUuid(sql, userId, uuid);
   if (!found) return false;
   const now = new Date().toISOString();
-  await db.prepare('DELETE FROM card_tags WHERE card_id = ?').bind(found.id).run();
-  await db
-    .prepare('UPDATE cards SET deleted_at = ?, updated_at = ? WHERE id = ?')
-    .bind(now, now, found.id)
-    .run();
+  sql.run('DELETE FROM card_tags WHERE card_id = ?', found.id);
+  sql.run('UPDATE cards SET deleted_at = ?, updated_at = ? WHERE id = ?', now, now, found.id);
   return true;
 }
 
@@ -346,11 +328,11 @@ export interface ListCardsFilter {
 }
 
 export async function listCards(
-  db: D1Database,
+  sql: SqlStore,
   userId: number,
   filter: ListCardsFilter = {},
 ): Promise<{ cards: CardRecord[]; total: number; page: number; per_page: number }> {
-  const all = await getAllActiveCards(db, userId);
+  const all = await getAllActiveCards(sql, userId);
   const nowMs = Date.now();
   return workerFilterAndPaginate({
     cards: all,
@@ -365,11 +347,11 @@ export async function listCards(
 }
 
 export async function selectDueCards(
-  db: D1Database,
+  sql: SqlStore,
   userId: number,
   options: { limit?: number; tags?: string[]; includeNew?: boolean } = {},
 ): Promise<{ cards: CardRecord[]; due_total: number; new_total: number }> {
-  const all = await getAllActiveCards(db, userId);
+  const all = await getAllActiveCards(sql, userId);
   return workerSelectDue({
     cards: all,
     limit: options.limit ?? 20,
@@ -387,7 +369,7 @@ export type ReviewOutcomeStatus =
   | 'invalid_rating';
 
 export async function applyReviewToDb(
-  db: D1Database,
+  sql: SqlStore,
   userId: number,
   cardUuid: string,
   ratingInput: string,
@@ -397,17 +379,17 @@ export async function applyReviewToDb(
   if (!rating) return { status: 'invalid_rating' };
 
   if (opts.clientReviewId) {
-    const dup = await db
-      .prepare('SELECT id FROM reviews WHERE client_review_id = ?')
-      .bind(opts.clientReviewId)
-      .first<{ id: number }>();
+    const dup = sql.first<{ id: number }>(
+      'SELECT id FROM reviews WHERE client_review_id = ?',
+      opts.clientReviewId,
+    );
     if (dup) {
-      const existing = await getCardByUuid(db, userId, cardUuid);
+      const existing = await getCardByUuid(sql, userId, cardUuid);
       return { status: 'duplicate', card: existing?.card };
     }
   }
 
-  const found = await getCardByUuid(db, userId, cardUuid);
+  const found = await getCardByUuid(sql, userId, cardUuid);
   if (!found) return { status: 'not_found' };
 
   const check = workerCheckReviewTimestamp({
@@ -422,58 +404,50 @@ export async function applyReviewToDb(
   const updated = fsrsRate(found.card, rating, check.reviewed_at_ms);
   const mode: ReviewMode = opts.mode === 'choice' ? 'choice' : 'flashcard';
 
-  await db
-    .prepare(
-      `UPDATE cards SET
-        fsrs_state = ?,
-        stability = ?,
-        difficulty = ?,
-        elapsed_days = ?,
-        scheduled_days = ?,
-        learning_steps = ?,
-        reps = ?,
-        lapses = ?,
-        last_reviewed = ?,
-        next_due = ?,
-        times_reviewed = ?,
-        last_rating = ?,
-        updated_at = ?
-      WHERE id = ?`,
-    )
-    .bind(
-      updated.fsrs_state,
-      updated.stability,
-      updated.difficulty,
-      updated.elapsed_days,
-      updated.scheduled_days,
-      updated.learning_steps,
-      updated.reps,
-      updated.lapses,
-      updated.last_reviewed,
-      updated.next_due,
-      updated.times_reviewed,
-      updated.last_rating,
-      updated.updated_at,
-      found.id,
-    )
-    .run();
+  sql.run(
+    `UPDATE cards SET
+      fsrs_state = ?,
+      stability = ?,
+      difficulty = ?,
+      elapsed_days = ?,
+      scheduled_days = ?,
+      learning_steps = ?,
+      reps = ?,
+      lapses = ?,
+      last_reviewed = ?,
+      next_due = ?,
+      times_reviewed = ?,
+      last_rating = ?,
+      updated_at = ?
+    WHERE id = ?`,
+    updated.fsrs_state,
+    updated.stability,
+    updated.difficulty,
+    updated.elapsed_days,
+    updated.scheduled_days,
+    updated.learning_steps,
+    updated.reps,
+    updated.lapses,
+    updated.last_reviewed,
+    updated.next_due,
+    updated.times_reviewed,
+    updated.last_rating,
+    updated.updated_at,
+    found.id,
+  );
 
-  await db
-    .prepare(
-      `INSERT INTO reviews (user_id, card_id, client_review_id, rating, mode, reviewed_at, stability, difficulty)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .bind(
-      userId,
-      found.id,
-      opts.clientReviewId || null,
-      rating,
-      mode,
-      check.reviewed_at_iso,
-      updated.stability,
-      updated.difficulty,
-    )
-    .run();
+  sql.run(
+    `INSERT INTO reviews (user_id, card_id, client_review_id, rating, mode, reviewed_at, stability, difficulty)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    userId,
+    found.id,
+    opts.clientReviewId || null,
+    rating,
+    mode,
+    check.reviewed_at_iso,
+    updated.stability,
+    updated.difficulty,
+  );
 
   return { status: 'applied', card: updated };
 }
@@ -483,7 +457,7 @@ export function tagSummaries(cards: CardRecord[], nowMs = Date.now()): TagSummar
 }
 
 export async function renameTag(
-  db: D1Database,
+  sql: SqlStore,
   userId: number,
   oldNameRaw: string,
   newNameRaw: string,
@@ -493,99 +467,89 @@ export async function renameTag(
   if (!from || !to) throw new Error('Both old and new tag names must be non-empty');
   if (from === to) return { affectedCards: 0, from, to };
 
-  const oldTag = await db
-    .prepare('SELECT id FROM tags WHERE user_id = ? AND name = ?')
-    .bind(userId, from)
-    .first<{ id: number }>();
+  const oldTag = sql.first<{ id: number }>(
+    'SELECT id FROM tags WHERE user_id = ? AND name = ?',
+    userId,
+    from,
+  );
   if (!oldTag) return { affectedCards: 0, from, to };
 
-  await db
-    .prepare('INSERT OR IGNORE INTO tags (user_id, name) VALUES (?, ?)')
-    .bind(userId, to)
-    .run();
-  const newTag = await db
-    .prepare('SELECT id FROM tags WHERE user_id = ? AND name = ?')
-    .bind(userId, to)
-    .first<{ id: number }>();
+  sql.run('INSERT OR IGNORE INTO tags (user_id, name) VALUES (?, ?)', userId, to);
+  const newTag = sql.first<{ id: number }>(
+    'SELECT id FROM tags WHERE user_id = ? AND name = ?',
+    userId,
+    to,
+  );
   if (!newTag) throw new Error('Failed to create destination tag');
 
-  const { results: linked } = await db
-    .prepare('SELECT card_id FROM card_tags WHERE tag_id = ?')
-    .bind(oldTag.id)
-    .all<{ card_id: number }>();
+  const linked = sql.all<{ card_id: number }>(
+    'SELECT card_id FROM card_tags WHERE tag_id = ?',
+    oldTag.id,
+  );
 
   const now = new Date().toISOString();
   for (const row of linked) {
-    await db
-      .prepare('INSERT OR IGNORE INTO card_tags (card_id, tag_id) VALUES (?, ?)')
-      .bind(row.card_id, newTag.id)
-      .run();
-    await db.prepare('UPDATE cards SET updated_at = ? WHERE id = ?').bind(now, row.card_id).run();
+    sql.run('INSERT OR IGNORE INTO card_tags (card_id, tag_id) VALUES (?, ?)', row.card_id, newTag.id);
+    sql.run('UPDATE cards SET updated_at = ? WHERE id = ?', now, row.card_id);
   }
 
-  await db.prepare('DELETE FROM card_tags WHERE tag_id = ?').bind(oldTag.id).run();
-  await db.prepare('DELETE FROM tags WHERE id = ?').bind(oldTag.id).run();
+  sql.run('DELETE FROM card_tags WHERE tag_id = ?', oldTag.id);
+  sql.run('DELETE FROM tags WHERE id = ?', oldTag.id);
 
   return { affectedCards: linked.length, from, to };
 }
 
 export async function getRecentActivity(
-  db: D1Database,
+  sql: SqlStore,
   userId: number,
   days = 90,
 ): Promise<DailyActivity[]> {
   const since = new Date(Date.now() - days * 86_400_000).toISOString();
-  const { results } = await db
-    .prepare(
-      `SELECT substr(reviewed_at, 1, 10) AS date, COUNT(*) AS count
-       FROM reviews
-       WHERE user_id = ? AND reviewed_at >= ?
-       GROUP BY substr(reviewed_at, 1, 10)
-       ORDER BY date ASC`,
-    )
-    .bind(userId, since)
-    .all<DailyActivity>();
-  return results;
+  return sql.all<DailyActivity>(
+    `SELECT substr(reviewed_at, 1, 10) AS date, COUNT(*) AS count
+     FROM reviews
+     WHERE user_id = ? AND reviewed_at >= ?
+     GROUP BY substr(reviewed_at, 1, 10)
+     ORDER BY date ASC`,
+    userId,
+    since,
+  );
 }
 
-export async function getCardReviews(db: D1Database, userId: number, cardId: number, limit = 15) {
-  const { results } = await db
-    .prepare(
-      `SELECT rating, mode, reviewed_at, stability, difficulty
-       FROM reviews
-       WHERE user_id = ? AND card_id = ?
-       ORDER BY reviewed_at DESC
-       LIMIT ?`,
-    )
-    .bind(userId, cardId, limit)
-    .all<{
-      rating: string;
-      mode: string;
-      reviewed_at: string;
-      stability: number | null;
-      difficulty: number | null;
-    }>();
-  return results;
+export async function getCardReviews(sql: SqlStore, userId: number, cardId: number, limit = 15) {
+  return sql.all<{
+    rating: string;
+    mode: string;
+    reviewed_at: string;
+    stability: number | null;
+    difficulty: number | null;
+  }>(
+    `SELECT rating, mode, reviewed_at, stability, difficulty
+     FROM reviews
+     WHERE user_id = ? AND card_id = ?
+     ORDER BY reviewed_at DESC
+     LIMIT ?`,
+    userId,
+    cardId,
+    limit,
+  );
 }
 
-export async function getStudyStats(db: D1Database, userId: number): Promise<StudyStats> {
-  const cards = await getAllActiveCards(db, userId);
-  const activity = await getRecentActivity(db, userId, 30);
+export async function getStudyStats(sql: SqlStore, userId: number): Promise<StudyStats> {
+  const cards = await getAllActiveCards(sql, userId);
+  const activity = await getRecentActivity(sql, userId, 30);
   return computeStudyStats(cards, activity, Date.now());
 }
 
-export async function listApiKeys(db: D1Database, userId: number): Promise<ApiKeyInfo[]> {
-  const { results } = await db
-    .prepare(
-      'SELECT id, name, lookup, created_at, last_used_at FROM api_keys WHERE user_id = ? ORDER BY created_at DESC',
-    )
-    .bind(userId)
-    .all<ApiKeyInfo>();
-  return results;
+export async function listApiKeys(sql: SqlStore, userId: number): Promise<ApiKeyInfo[]> {
+  return sql.all<ApiKeyInfo>(
+    'SELECT id, name, lookup, created_at, last_used_at FROM api_keys WHERE user_id = ? ORDER BY created_at DESC',
+    userId,
+  );
 }
 
 export async function processSync(
-  db: D1Database,
+  sql: SqlStore,
   userId: number,
   user: UserProfile,
   payload: SyncRequest,
@@ -598,7 +562,7 @@ export async function processSync(
   const mutations: PendingMutation[] = payload.mutations ?? [];
   for (const m of mutations) {
     if (m.type === 'create') {
-      await createCard(db, userId, {
+      await createCard(sql, userId, {
         uuid: m.card_uuid,
         front: m.front ?? '',
         back: m.back ?? '',
@@ -608,7 +572,7 @@ export async function processSync(
       });
       appliedMutations++;
     } else if (m.type === 'update') {
-      const updated = await updateCard(db, userId, m.card_uuid, {
+      const updated = await updateCard(sql, userId, m.card_uuid, {
         front: m.front,
         back: m.back,
         context: m.context,
@@ -617,7 +581,7 @@ export async function processSync(
       });
       if (updated) appliedMutations++;
     } else if (m.type === 'delete') {
-      const deleted = await deleteCard(db, userId, m.card_uuid);
+      const deleted = await deleteCard(sql, userId, m.card_uuid);
       if (deleted) appliedMutations++;
     }
   }
@@ -625,7 +589,7 @@ export async function processSync(
   // 2. Apply queued offline reviews in chronological order (idempotently via client_review_id)
   const reviews: PendingReview[] = payload.reviews ?? [];
   for (const r of reviews) {
-    const outcome = await applyReviewToDb(db, userId, r.card_uuid, r.rating, {
+    const outcome = await applyReviewToDb(sql, userId, r.card_uuid, r.rating, {
       clientReviewId: r.client_review_id,
       mode: r.mode,
       reviewedAt: r.reviewed_at,
@@ -638,10 +602,10 @@ export async function processSync(
   }
 
   // 3. Return authoritative full snapshot for local IndexedDB cache
-  const cards = await getAllActiveCards(db, userId);
+  const cards = await getAllActiveCards(sql, userId);
   const nowIso = new Date().toISOString();
   const tags = computeTagSummaries(cards, Date.parse(nowIso));
-  const activity = await getRecentActivity(db, userId, 90);
+  const activity = await getRecentActivity(sql, userId, 90);
 
   return {
     server_time: nowIso,

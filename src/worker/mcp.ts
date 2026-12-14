@@ -16,7 +16,8 @@ import {
   updateCard,
 } from './db.js';
 import { computeTagSummaries, normalizeTags } from '../shared/core.js';
-import type { AuthUser, Env } from './env.js';
+import type { AuthUser, DoEnv } from './env.js';
+import type { SqlStore } from './sql.js';
 
 function jsonText(data: unknown) {
   return {
@@ -35,7 +36,7 @@ const cardContext = z.string().nullable().optional().describe(
   'Include helpful creation context for each card whenever possible. Note dialect or region, grammar, a usage scenario, or why the learner wanted this card. Omit on update to preserve notes, or pass null to clear them.',
 );
 
-export function createMcpServer(db: D1Database, user: AuthUser): McpServer {
+export function createMcpServer(db: SqlStore, user: AuthUser): McpServer {
   const server = new McpServer({
     name: 'moon-cards',
     version: '1.0.0',
@@ -277,7 +278,7 @@ export function createMcpServer(db: D1Database, user: AuthUser): McpServer {
 
 export async function handleMcpRequest(
   request: Request,
-  env: Env,
+  env: DoEnv,
   user: AuthUser,
 ): Promise<Response> {
   const accept = request.headers.get('accept') || '';
@@ -291,7 +292,7 @@ export async function handleMcpRequest(
     reqToHandle = new Request(request, { headers });
   }
 
-  const server = createMcpServer(env.DB, user);
+  const server = createMcpServer(env.SQL, user);
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
