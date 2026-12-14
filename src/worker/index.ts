@@ -4,15 +4,20 @@ import { authenticateRequest } from './auth.js';
 import { createApiRouter } from './api.js';
 import { handleMcpRequest } from './mcp.js';
 import { registerOAuthRoutes } from './oauth.js';
-import type { Env } from './env.js';
+import type { DoEnv, Env } from './env.js';
 
-export function createApp() {
-  const app = new Hono<{ Bindings: Env }>();
+export function createDoApp() {
+  const app = new Hono<{ Bindings: DoEnv }>();
 
   app.get('/health', async (c) => {
     try {
-      await c.env.DB.prepare('SELECT 1').first();
-      return c.json({ ok: true, service: 'moon-cards', time: new Date().toISOString() });
+      await c.env.SQL.first('SELECT 1 as ok');
+      return c.json({
+        ok: true,
+        service: 'moon-cards',
+        storage: 'durable-object-sqlite',
+        time: new Date().toISOString(),
+      });
     } catch (err) {
       return c.json(
         { ok: false, error: err instanceof Error ? err.message : 'db error' },
@@ -79,5 +84,27 @@ export function createApp() {
   return app;
 }
 
-const app = createApp();
-export default app;
+export { MoonCardsDO } from './do.js';
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const { pathname } = new URL(request.url);
+    const isBackend =
+      pathname === '/health' ||
+      pathname === '/mcp' ||
+      pathname.startsWith('/mcp/') ||
+      pathname.startsWith('/api/') ||
+      pathname.startsWith('/oauth/') ||
+      pathname.startsWith('/.well-known/');
+
+    if (isBackend) {
+      const id = env.MOONCARDS_DO.idFromName('primary');
+      return env.MOONCARDS_DO.get(id).fetch(request);
+    }
+
+    if (env.ASSETS) {
+      return env.ASSETS.fetch(request);
+    }
+    return new Response('Not Found', { status: 404 });
+  },
+} satisfies ExportedHandler<Env>;

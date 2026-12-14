@@ -6,7 +6,8 @@ import {
   workerParsePbkdf2,
   workerValidateSessionPayload,
 } from '../shared/core.js';
-import type { AuthUser, Env } from './env.js';
+import type { AuthUser, DoEnv } from './env.js';
+import type { SqlStore } from './sql.js';
 
 const SESSION_COOKIE = 'mooncards_session';
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 90; // 90 days
@@ -98,23 +99,27 @@ export async function verifyPassword(password: string, storedHash: string): Prom
   return timingSafeEqual(new Uint8Array(derived), expected);
 }
 
-async function getSigningSecret(env: Env): Promise<string> {
+async function getSigningSecret(env: DoEnv): Promise<string> {
   if (env.AUTH_SECRET && env.AUTH_SECRET.length >= 16) {
     return env.AUTH_SECRET;
   }
-  const existing = await env.DB.prepare('SELECT value FROM app_config WHERE key = ?')
-    .bind('cookie_secret')
-    .first<{ value: string }>();
+  const existing = env.SQL.first<{ value: string }>(
+    'SELECT value FROM app_config WHERE key = ?',
+    'cookie_secret',
+  );
   if (existing?.value) {
     return existing.value;
   }
   const generated = randomHex(32);
-  await env.DB.prepare('INSERT OR IGNORE INTO app_config (key, value) VALUES (?, ?)')
-    .bind('cookie_secret', generated)
-    .run();
-  const row = await env.DB.prepare('SELECT value FROM app_config WHERE key = ?')
-    .bind('cookie_secret')
-    .first<{ value: string }>();
+  env.SQL.run(
+    'INSERT OR IGNORE INTO app_config (key, value) VALUES (?, ?)',
+    'cookie_secret',
+    generated,
+  );
+  const row = env.SQL.first<{ value: string }>(
+    'SELECT value FROM app_config WHERE key = ?',
+    'cookie_secret',
+  );
   return row?.value || generated;
 }
 
@@ -130,7 +135,7 @@ async function hmacSign(secret: string, data: string): Promise<Uint8Array> {
   return new Uint8Array(sig);
 }
 
-export async function createSessionToken(env: Env, userId: number): Promise<string> {
+export async function createSessionToken(env: DoEnv, userId: number): Promise<string> {
   const secret = await getSigningSecret(env);
   const payload = JSON.stringify({
     uid: userId,
@@ -141,7 +146,7 @@ export async function createSessionToken(env: Env, userId: number): Promise<stri
   return `${encoded}.${base64UrlEncode(sig)}`;
 }
 
-export async function verifySessionToken(env: Env, token: string): Promise<number | null> {
+export async function verifySessionToken(env: DoEnv, token: string): Promise<number | null> {
   const dot = token.indexOf('.');
   if (dot <= 0) return null;
   const encoded = token.slice(0, dot);
@@ -178,7 +183,7 @@ export function clearSessionCookie(c: Context<any>): void {
 }
 
 export async function mintApiKey(
-  db: D1Database,
+  sql: SqlStore,
   userId: number,
   name: string,
 ): Promise<{ plaintext: string; id: number; lookup: string; created_at: string }> {
@@ -188,16 +193,18 @@ export async function mintApiKey(
   const keyHash = await sha256Hex(plaintext);
   const now = new Date().toISOString();
 
-  const res = await db
-    .prepare(
-      'INSERT INTO api_keys (user_id, name, lookup, key_hash, created_at) VALUES (?, ?, ?, ?, ?)',
-    )
-    .bind(userId, name.trim() || 'API Key', lookup, keyHash, now)
-    .run();
+  const res = sql.run(
+    'INSERT INTO api_keys (user_id, name, lookup, key_hash, created_at) VALUES (?, ?, ?, ?, ?)',
+    userId,
+    name.trim() || 'API Key',
+    lookup,
+    keyHash,
+    now,
+  );
 
   return {
     plaintext,
-    id: Number(res.meta.last_row_id),
+    id: res.lastRowId,
     lookup,
     created_at: now,
   };
@@ -210,21 +217,21 @@ interface UserRow {
   speech_lang: string;
 }
 
-async function fetchUserById(db: D1Database, id: number): Promise<UserRow | null> {
-  return db
-    .prepare('SELECT id, username, card_style, speech_lang FROM users WHERE id = ?')
-    .bind(id)
-    .first<UserRow>();
+async function fetchUserById(sql: SqlStore, id: number): Promise<UserRow | null> {
+  return sql.first<UserRow>(
+    'SELECT id, username, card_style, speech_lang FROM users WHERE id = ?',
+    id,
+  );
 }
 
-async function fetchPrimaryUser(db: D1Database): Promise<UserRow | null> {
-  return db
-    .prepare('SELECT id, username, card_style, speech_lang FROM users ORDER BY id ASC LIMIT 1')
-    .first<UserRow>();
+async function fetchPrimaryUser(sql: SqlStore): Promise<UserRow | null> {
+  return sql.first<UserRow>(
+    'SELECT id, username, card_style, speech_lang FROM users ORDER BY id ASC LIMIT 1',
+  );
 }
 
 export async function authenticateRequest(c: Context<any>): Promise<AuthUser | null> {
-  const env = c.env as Env;
+  const env = c.env as DoEnv;
   // 1. Check Bearer / X-API-Key / ?token=
   const token = workerExtractBearer(
     c.req.header('authorization') || c.req.header('Authorization') || null,
@@ -237,7 +244,7 @@ export async function authenticateRequest(c: Context<any>): Promise<AuthUser | n
       const a = encoder.encode(token);
       const b = encoder.encode(env.MCP_API_KEY);
       if (timingSafeEqual(a, b)) {
-        const owner = await fetchPrimaryUser(env.DB);
+        const owner = await fetchPrimaryUser(env.SQL);
         if (owner) {
           return { ...owner, authMethod: 'env_key' };
         }
@@ -247,20 +254,21 @@ export async function authenticateRequest(c: Context<any>): Promise<AuthUser | n
     // DB-stored mc_<lookup>_<secret> key (also supports legacy cc_/rc_)
     const lookup = workerParseApiKeyLookup(token);
     if (lookup) {
-      const row = await env.DB.prepare(
+      const row = env.SQL.first<{ id: number; user_id: number; key_hash: string }>(
         'SELECT id, user_id, key_hash FROM api_keys WHERE lookup = ?',
-      )
-        .bind(lookup)
-        .first<{ id: number; user_id: number; key_hash: string }>();
+        lookup,
+      );
 
       if (row) {
         const providedHash = await sha256Hex(token);
         if (timingSafeEqual(encoder.encode(providedHash), encoder.encode(row.key_hash))) {
-          const user = await fetchUserById(env.DB, row.user_id);
+          const user = await fetchUserById(env.SQL, row.user_id);
           if (user) {
-            await env.DB.prepare('UPDATE api_keys SET last_used_at = ? WHERE id = ?')
-              .bind(new Date().toISOString(), row.id)
-              .run();
+            env.SQL.run(
+              'UPDATE api_keys SET last_used_at = ? WHERE id = ?',
+              new Date().toISOString(),
+              row.id,
+            );
             return { ...user, authMethod: 'api_key' };
           }
         }
@@ -274,7 +282,7 @@ export async function authenticateRequest(c: Context<any>): Promise<AuthUser | n
   if (sessionCookie) {
     const userId = await verifySessionToken(env, sessionCookie);
     if (userId) {
-      const user = await fetchUserById(env.DB, userId);
+      const user = await fetchUserById(env.SQL, userId);
       if (user) {
         return { ...user, authMethod: 'session' };
       }

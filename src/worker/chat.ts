@@ -13,7 +13,7 @@ import {
   type ParsedToolCall,
 } from '../shared/core.js';
 import { createCard, deleteCard, getCardByUuid, listCards, updateCard } from './db.js';
-import type { Env } from './env.js';
+import type { DoEnv } from './env.js';
 
 const PRIMARY_MODEL = '@cf/qwen/qwen3.8-27b';
 const FALLBACK_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
@@ -182,12 +182,12 @@ function parseToolArguments(call: ParsedToolCall): Record<string, unknown> {
 }
 
 export async function runCardChat(
-  env: Env,
+  env: DoEnv,
   userId: number,
   request: ChatRequest,
 ): Promise<CardChatResponse> {
   const stored = request.card_uuid
-    ? await getCardByUuid(env.DB, userId, request.card_uuid)
+    ? await getCardByUuid(env.SQL, userId, request.card_uuid)
     : null;
   const card = stored
     ? cardDetails(stored.card)
@@ -236,7 +236,7 @@ export async function runCardChat(
           const tags = Array.isArray(args.tags)
             ? args.tags.filter((tag): tag is string => typeof tag === 'string')
             : undefined;
-          const { cards } = await listCards(env.DB, userId, { search, tags, perPage: 10 });
+          const { cards } = await listCards(env.SQL, userId, { search, tags, perPage: 10 });
           return JSON.stringify(cards.map(cardDetails));
         }
         case 'create_card': {
@@ -258,7 +258,7 @@ export async function runCardChat(
             (currentFront
               ? `Follow-up while studying “${currentFront.slice(0, 200)}”.`
               : `Practice for ${parsed.front.slice(0, 200)}.`);
-          const created = await createCard(env.DB, userId, {
+          const created = await createCard(env.SQL, userId, {
             front: parsed.front,
             back: parsed.back,
             tags: parsed.tags,
@@ -284,7 +284,7 @@ export async function runCardChat(
             throw new Error('At least one field to update is required.');
           }
           const parsed = workerParseCardPatch(args);
-          const updated = await updateCard(env.DB, userId, uuid, {
+          const updated = await updateCard(env.SQL, userId, uuid, {
             front: parsed.front,
             back: parsed.back,
             context_mode: parsed.context_mode,
@@ -305,7 +305,7 @@ export async function runCardChat(
         case 'delete_card': {
           const uuid = typeof args.uuid === 'string' ? args.uuid.trim() : '';
           if (!uuid) throw new Error('uuid is required.');
-          const deleted = await deleteCard(env.DB, userId, uuid);
+          const deleted = await deleteCard(env.SQL, userId, uuid);
           if (!deleted) return 'Card not found. Nothing was deleted.';
           actions.push({
             type: 'delete_card',

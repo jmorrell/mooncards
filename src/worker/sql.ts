@@ -1,4 +1,17 @@
--- Moon Cards Cloudflare D1 schema
+export interface SqlRunResult {
+  lastRowId: number;
+  changes: number;
+}
+
+export interface SqlStore {
+  first<T = Record<string, unknown>>(sql: string, ...params: unknown[]): T | null;
+  all<T = Record<string, unknown>>(sql: string, ...params: unknown[]): T[];
+  run(sql: string, ...params: unknown[]): SqlRunResult;
+  exec(sql: string): void;
+}
+
+export const SCHEMA_SQL = `
+-- Moon Cards SQLite schema (lives inside the SQLite Durable Object)
 
 CREATE TABLE IF NOT EXISTS app_config (
   key TEXT PRIMARY KEY,
@@ -112,3 +125,54 @@ CREATE TABLE IF NOT EXISTS oauth_codes (
 );
 
 CREATE INDEX IF NOT EXISTS idx_oauth_codes_expires ON oauth_codes(expires_at);
+`;
+
+function splitStatements(sql: string): string[] {
+  return sql
+    .split(';')
+    .map((stmt) => stmt.trim())
+    .filter((stmt) => stmt.length > 0 && stmt.replace(/--.*$/gm, '').trim().length > 0);
+}
+
+export class DurableObjectSqlStore implements SqlStore {
+  constructor(private readonly sql: SqlStorage) {}
+
+  first<T = Record<string, unknown>>(sql: string, ...params: unknown[]): T | null {
+    const rows = this.sql.exec(sql, ...params).toArray();
+    return (rows[0] as T | undefined) ?? null;
+  }
+
+  all<T = Record<string, unknown>>(sql: string, ...params: unknown[]): T[] {
+    return this.sql.exec(sql, ...params).toArray() as T[];
+  }
+
+  run(sql: string, ...params: unknown[]): SqlRunResult {
+    const cursor = this.sql.exec(sql, ...params);
+    const rows = cursor.toArray();
+    let lastRowId = 0;
+    const firstRow = rows[0] as { id?: unknown } | undefined;
+    if (firstRow && typeof firstRow === 'object' && firstRow.id !== undefined) {
+      lastRowId = Number(firstRow.id);
+    } else {
+      lastRowId = Number(
+        this.sql.exec('SELECT last_insert_rowid() AS id').one().id ?? 0,
+      );
+    }
+    let changes = cursor.rowsWritten;
+    if (typeof changes !== 'number') {
+      changes = Number(this.sql.exec('SELECT changes() AS ch').one().ch ?? 0);
+    }
+    return { lastRowId, changes };
+  }
+
+  exec(sql: string): void {
+    for (const statement of splitStatements(sql)) {
+      this.sql.exec(statement).toArray();
+    }
+  }
+}
+
+export function initSchema(store: SqlStore): void {
+  store.exec('PRAGMA foreign_keys = ON');
+  store.exec(SCHEMA_SQL);
+}
