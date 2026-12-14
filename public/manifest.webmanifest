@@ -1,0 +1,25 @@
+{
+  "name": "Moon Cards",
+  "short_name": "Moon Cards",
+  "description": "Offline-first spaced repetition with AI follow-ups and MCP support",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#faf8f5",
+  "background_color": "#faf8f5",
+  "icons": [
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-black.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
