@@ -173,4 +173,58 @@ final class MoonCoreTests: XCTestCase {
         XCTAssertEqual(blank.clipboardText,
                        "Front: Ahorita\nBack: Right now\nTags: #slang\nCard ID: \(blank.uuid)")
     }
+
+    private struct RawOpRequest: Encodable {
+        let op: String
+    }
+
+    func testMalformedRequestReturnsBridgeErrorEnvelope() throws {
+        let response = try MoonCore.dispatchRaw(Data("{not valid json".utf8))
+        let json = try JSONSerialization.jsonObject(with: response)
+        let object = try XCTUnwrap(json as? [String: Any])
+        XCTAssertEqual(object["ok"] as? Bool, false)
+        XCTAssertNotNil(object["error"] as? String)
+
+        XCTAssertThrowsError(try MoonCore.decodeResponse(response, as: String.self)) { error in
+            guard case MoonCoreError.bridge = error else {
+                return XCTFail("Expected bridge error, got \(error)")
+            }
+        }
+    }
+
+    func testUnknownOpThrowsBridgeError() {
+        XCTAssertThrowsError(try MoonCore.call(RawOpRequest(op: "does_not_exist"), as: String.self)) { error in
+            guard case MoonCoreError.bridge(let message) = error else {
+                return XCTFail("Expected bridge error, got \(error)")
+            }
+            XCTAssertTrue(message.contains("does_not_exist"))
+        }
+    }
+
+    func testInvalidRequiredFieldsThrowBridgeError() throws {
+        let response = try MoonCore.dispatchRaw(Data(#"{"op":"fsrs_rate","rating":"Invalid"}"#.utf8))
+        XCTAssertThrowsError(try MoonCore.decodeResponse(response, as: CardRecord.self)) { error in
+            guard case MoonCoreError.bridge = error else {
+                return XCTFail("Expected bridge error, got \(error)")
+            }
+        }
+    }
+
+    func testMalformedResponseThrowsDecodingError() {
+        XCTAssertThrowsError(try MoonCore.decodeResponse(Data("not json".utf8), as: String.self)) { error in
+            guard case MoonCoreError.decodingFailed = error else {
+                return XCTFail("Expected decodingFailed, got \(error)")
+            }
+        }
+    }
+
+    func testNullDataEnvelopeOptionalVsRequired() throws {
+        let envelope = Data(#"{"ok":true,"data":null}"#.utf8)
+        XCTAssertNil(try MoonCore.decodeOptionalResponse(envelope, as: String.self))
+        XCTAssertThrowsError(try MoonCore.decodeResponse(envelope, as: String.self)) { error in
+            guard case MoonCoreError.emptyResponse = error else {
+                return XCTFail("Expected emptyResponse, got \(error)")
+            }
+        }
+    }
 }
