@@ -11,78 +11,167 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                offline
-                Section("Review Activity") {
-                    TimelineView(.periodic(from: .now, by: 900)) { time in
-                        ActivityGrid(activity: store.snapshot.activity, now: time.date)
-                    }
-                }
-                Section("Appearance") {
-                    Picker("Appearance", selection: $appearance) {
-                        ForEach(Appearance.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
-                    }
-                    Picker("Card Font", selection: Binding(get: { store.cardStyle }, set: store.setStyle)) {
-                        ForEach(CardStyle.allCases, id: \.self) { style in
-                            Text(style.rawValue.capitalized).font(.system(.body, design: style.design)).tag(style)
-                        }
-                    }
-                }
-                apiKeys
-                Section {
-                    Button {
-                        Task { await store.loadStarter() }
-                    } label: {
-                        Label(store.seeding ? "Loading…" : "Load Mexican Spanish Starter Pack", systemImage: "sparkles")
-                    }.disabled(!store.online || store.seeding)
-                    if let result = store.seedMessage {
-                        Text(result).font(.footnote).foregroundStyle(.secondary)
-                    }
-                } footer: { Text("Existing cards are skipped.") }
-                Section("Account") {
-                    LabeledContent("Signed in as", value: store.snapshot.user?.username ?? "")
-                    Text(store.api.baseURL.absoluteString).font(.footnote.monospaced()).foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                    Button(role: .destructive) { confirmingSignOut = true } label: {
-                        Label(store.signingOut ? "Signing Out…" : "Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
-                    }.disabled(store.signingOut)
-                } footer: {
-                    Label("Powered by MoonBit Native Core", systemImage: "sparkles")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .textCase(nil)
-                        .padding(.top, 8)
-                }
+            form
+        }
+    }
+
+    private var form: some View {
+        Form {
+            offline
+            reviewActivitySection
+            appearanceSection
+            apiKeys
+            starterSection
+            accountSection
+        }
+        .navigationTitle("Settings")
+        .scrollContentBackground(.hidden)
+        .background(Color.canvas)
+        .task(id: store.online) { await loadKeys() }
+        .sheet(isPresented: $minting) { mintingSheet }
+        .confirmationDialog(
+            "Revoke this API key?",
+            isPresented: revokeDialogBinding,
+            titleVisibility: .visible,
+            presenting: revoking
+        ) { key in
+            revokeButton(for: key)
+        } message: { _ in
+            Text("Clients using this key will lose access.")
+        }
+        .confirmationDialog(
+            "Sign out of Moon Cards?",
+            isPresented: $confirmingSignOut,
+            titleVisibility: .visible
+        ) {
+            Button("Sign Out", role: .destructive) {
+                Task { await store.signOut() }
             }
-            .navigationTitle("Settings")
-            .scrollContentBackground(.hidden).background(Color.canvas)
-            .task(id: store.online) { await loadKeys() }
-            .sheet(isPresented: $minting) { MintKeySheet { new in
-                keys.removeAll { $0.id == new.id }
-                keys.insert(new, at: 0)
-            } }
-            .confirmationDialog("Revoke this API key?", isPresented: Binding(
-                get: { revoking != nil }, set: { if !$0 { revoking = nil } }
-            ), titleVisibility: .visible, presenting: revoking) { key in
-                Button("Revoke \(key.name)", role: .destructive) {
-                    Task {
-                        do {
-                            try await store.api.revokeKey(id: key.id)
-                            keys.removeAll { $0.id == key.id }
-                            keyError = nil
-                        } catch { keyError = error.localizedDescription }
-                    }
-                }
-            } message: { _ in Text("Clients using this key will lose access.") }
-            .confirmationDialog("Sign out of Moon Cards?", isPresented: $confirmingSignOut, titleVisibility: .visible) {
-                Button("Sign Out", role: .destructive) { Task { await store.signOut() } }
-            } message: {
-                Text(store.pendingCount > 0
-                    ? "Queued changes will stay on this device until you sign back in to this account."
-                    : "The downloaded deck will be removed from this device.")
+        } message: {
+            Text(signOutMessage)
+        }
+    }
+
+    private var reviewActivitySection: some View {
+        Section("Review Activity") {
+            TimelineView(.periodic(from: .now, by: 900)) { time in
+                ActivityGrid(activity: store.snapshot.activity, now: time.date)
             }
         }
+    }
+
+    private var appearanceSection: some View {
+        Section("Appearance") {
+            Picker("Appearance", selection: $appearance) {
+                ForEach(Appearance.allCases, id: \.self) { appearanceCase in
+                    Text(appearanceCase.rawValue.capitalized).tag(appearanceCase)
+                }
+            }
+            Picker("Card Font", selection: cardStyleBinding) {
+                ForEach(CardStyle.allCases, id: \.self) { style in
+                    Text(style.rawValue.capitalized)
+                        .font(.system(.body, design: style.design))
+                        .tag(style)
+                }
+            }
+        }
+    }
+
+    private var cardStyleBinding: Binding<CardStyle> {
+        Binding(get: { store.cardStyle }, set: { store.setStyle($0) })
+    }
+
+    private var starterSection: some View {
+        Section {
+            Button {
+                Task { await store.loadStarter() }
+            } label: {
+                Label(
+                    store.seeding ? "Loading…" : "Load Mexican Spanish Starter Pack",
+                    systemImage: "sparkles"
+                )
+            }
+            .disabled(!store.online || store.seeding)
+            if let result = store.seedMessage {
+                Text(result)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        } footer: {
+            Text("Existing cards are skipped.")
+        }
+    }
+
+    private var accountSection: some View {
+        Section {
+            LabeledContent("Signed in as", value: store.snapshot.user?.username ?? "")
+            Text(store.api.baseURL.absoluteString)
+                .font(.footnote.monospaced())
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+            signOutButton
+        } header: {
+            Text("Account")
+        } footer: {
+            accountFooter
+        }
+    }
+
+    private var signOutButton: some View {
+        Button(role: .destructive) {
+            confirmingSignOut = true
+        } label: {
+            Label(
+                store.signingOut ? "Signing Out…" : "Sign Out",
+                systemImage: "rectangle.portrait.and.arrow.right"
+            )
+        }
+        .disabled(store.signingOut)
+    }
+
+    private var accountFooter: some View {
+        Label("Powered by MoonBit Native Core", systemImage: "sparkles")
+            .font(.caption2)
+            .foregroundStyle(.tertiary)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .textCase(nil)
+            .padding(.top, 8)
+    }
+
+    private var mintingSheet: some View {
+        MintKeySheet { new in
+            keys.removeAll { $0.id == new.id }
+            keys.insert(new, at: 0)
+        }
+    }
+
+    private var revokeDialogBinding: Binding<Bool> {
+        Binding(
+            get: { revoking != nil },
+            set: { if !$0 { revoking = nil } }
+        )
+    }
+
+    private func revokeButton(for key: ApiKeyInfo) -> some View {
+        Button("Revoke \(key.name)", role: .destructive) {
+            Task { await revoke(key) }
+        }
+    }
+
+    private func revoke(_ key: ApiKeyInfo) async {
+        do {
+            try await store.api.revokeKey(id: key.id)
+            keys.removeAll { $0.id == key.id }
+            keyError = nil
+        } catch {
+            keyError = error.localizedDescription
+        }
+    }
+
+    private var signOutMessage: String {
+        store.pendingCount > 0
+            ? "Queued changes will stay on this device until you sign back in to this account."
+            : "The downloaded deck will be removed from this device."
     }
 
     private var offline: some View {
