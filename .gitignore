@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.wrangler/
+.cloudflare/
+core/_build/
+core/.mooncakes/
+ios/build/
+ios/DerivedData/
+ios/MoonCards.xcodeproj/xcuserdata/
+ios/MoonCardsCore/build/
+.DS_Store
+*.log

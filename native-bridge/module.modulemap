@@ -1,0 +1,5 @@
+module CMoonCardsCore {
+  header "mooncards_core.h"
+  link "mooncards_core"
+  export *
+}

@@ -1,0 +1,43 @@
+{
+  "name": "mooncards",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:core": "bash ./scripts/build-core.sh",
+    "build:ios-core": "bash ./scripts/build-ios-core.sh",
+    "test:core": "cd core && moon test --target js && moon test --target native",
+    "dev": "npm run build:core && vite",
+    "build": "npm run build:core && vite build && tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build:core && vitest run",
+    "db:migrate:local": "cf d1 migrations apply mooncards-db --local",
+    "deploy": "npm run build:core && vite build && cf deploy --prebuilt"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.25.0",
+    "dompurify": "^3.2.4",
+    "hono": "^4.7.4",
+    "lucide-react": "^0.483.0",
+    "marked": "^15.0.7",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@cloudflare/config": "^0.32.1",
+    "@cloudflare/vite-plugin": "^2.0.0-rc.10",
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/dompurify": "^3.2.0",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@vitejs/plugin-react": "^6.3.1",
+    "cf": "^1.0.0-rc.9",
+    "miniflare": "5.20261203.0-beta",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.8.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  }
+}
