@@ -89,7 +89,7 @@ struct PracticeHomeView: View {
                 active = MoonCore.practiceBuildSession(cards: store.cards, config: store.practice,
                                                        at: .now, ahead: count == 0)
             } label: {
-                Label(count == 0 ? "Practice Ahead" : "Start Flashcards", systemImage: "play.fill")
+                Label(count == 0 ? "Practice Ahead" : "Start Practice", systemImage: "play.fill")
             }
             .buttonStyle(PrimaryButton()).disabled(poolEmpty)
             if count == 0 {
