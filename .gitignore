@@ -6,7 +6,8 @@ core/_build/
 core/.mooncakes/
 ios/build/
 ios/DerivedData/
-ios/MoonCards.xcodeproj/xcuserdata/
-ios/MoonCardsCore/build/
+ios/MoonCards.xcodeproj/
+ios/MoonCardsCore/
+src/shared/mooncards_core.mjs
 .DS_Store
 *.log
