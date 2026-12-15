@@ -1,0 +1,118 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "jmorrell/mooncards_core/worker_runtime"
+
+import {
+  "moonbitlang/core/async/js_async",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub async fn ai_run_json(EnvHandle, String, String) -> Result[String, String]
+
+pub async fn ai_websearch_json(EnvHandle, String, String, Int32) -> Result[String, String]
+
+pub fn base64url_decode_str(String) -> String?
+
+pub fn base64url_encode_str(String) -> String
+
+pub fn empty_response(Int32, headers? : Array[(String, String)]) -> ResponseHandle
+
+pub fn env_assets_fetch(EnvHandle, RequestHandle) -> @js_async.Promise[ResponseHandle]
+
+pub fn env_do_fetch(EnvHandle, String, String, RequestHandle) -> @js_async.Promise[ResponseHandle]
+
+pub fn env_get_secret(EnvHandle, String) -> String?
+
+pub fn env_has_assets(EnvHandle) -> Bool
+
+pub async fn hmac_sha256_base64url(String, String) -> String
+
+pub fn html_response(Int32, String, headers? : Array[(String, String)]) -> ResponseHandle
+
+pub fn json_response(Int32, @json.Json, headers? : Array[(String, String)]) -> ResponseHandle
+
+pub fn json_str_response(Int32, String, headers? : Array[(String, String)]) -> ResponseHandle
+
+pub fn make_do_class(JsVal, (SqlHandle, EnvHandle) -> Unit, (RequestHandle, SqlHandle, EnvHandle) -> @js_async.Promise[ResponseHandle]) -> JsVal
+
+pub fn now_ms() -> Int64
+
+pub fn now_sec() -> Int64
+
+pub fn parse_form_urlencoded(String) -> Map[String, String]
+
+pub async fn parse_request(RequestHandle) -> HttpRequest
+
+pub async fn pbkdf2_sha256_hex(String, String, Int32) -> String
+
+pub fn random_hex(Int32) -> String
+
+pub fn random_uuid() -> String
+
+pub fn redirect_response(String, status? : Int32, headers? : Array[(String, String)]) -> ResponseHandle
+
+pub async fn sha256_base64url(String) -> String
+
+pub async fn sha256_hex(String) -> String
+
+pub fn sql_all_json(SqlHandle, String, Array[SqlParam]) -> Array[Map[String, @json.Json]]
+
+pub fn sql_exec(SqlHandle, String) -> Unit
+
+pub fn sql_first_json(SqlHandle, String, Array[SqlParam]) -> Map[String, @json.Json]?
+
+pub fn sql_run(SqlHandle, String, Array[SqlParam]) -> SqlRunResult
+
+pub fn text_response(Int32, String, content_type? : String, headers? : Array[(String, String)]) -> ResponseHandle
+
+pub fn timing_safe_equal_str(String, String) -> Bool
+
+// Errors
+
+// Types and methods
+#external
+pub type EnvHandle
+
+pub(all) struct HttpRequest {
+  method_ : String
+  url : String
+  origin : String
+  protocol : String
+  pathname : String
+  search : String
+  headers : Map[String, String]
+  query : Map[String, String]
+  body : String
+}
+pub fn HttpRequest::cookie(Self, String) -> String?
+pub fn HttpRequest::header(Self, String) -> String?
+pub fn HttpRequest::query_param(Self, String) -> String?
+
+#external
+pub type JsVal
+
+#external
+pub type RequestHandle
+
+#external
+pub type ResponseHandle
+
+#external
+pub type SqlHandle
+
+pub(all) enum SqlParam {
+  Null
+  Str(String)
+  Int(Int32)
+  Int64(Int64)
+  Float(Double)
+}
+
+pub(all) struct SqlRunResult {
+  last_row_id : Int32
+  changes : Int32
+}
+
+// Type aliases
+
+// Traits
