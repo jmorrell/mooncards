@@ -1,0 +1,17 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "jmorrell/mooncards_core/worker_oauth"
+
+import {
+  "jmorrell/mooncards_core/worker_runtime",
+}
+
+// Values
+pub async fn handle_oauth_request(@worker_runtime.HttpRequest, @worker_runtime.SqlHandle, @worker_runtime.EnvHandle) -> @worker_runtime.ResponseHandle?
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits
