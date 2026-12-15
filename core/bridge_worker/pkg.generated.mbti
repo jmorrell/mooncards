@@ -1,0 +1,13 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "jmorrell/mooncards_core/bridge_worker"
+
+// Values
+pub fn js_worker_call(String) -> String
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,63 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "jmorrell/mooncards_core/bridge_client"
+
+// Values
+pub fn mc_build_mcp_config(String, String) -> String
+
+pub fn mc_card_bucket(JsVal, Double) -> String
+
+pub fn mc_choice_build_options(JsVal, JsVal, Bool, Double) -> JsVal
+
+pub fn mc_choice_is_short(String) -> Bool
+
+pub fn mc_compute_study_stats(JsVal, JsVal, Double) -> JsVal
+
+pub fn mc_compute_tag_summaries(JsVal, Double, Bool) -> JsVal
+
+pub fn mc_format_clipboard_card(JsVal) -> String
+
+pub fn mc_fsrs_format_days(Int32) -> String
+
+pub fn mc_fsrs_outcomes(JsVal, Double) -> JsVal
+
+pub fn mc_fsrs_preview_intervals(JsVal, Double) -> JsVal
+
+pub fn mc_fsrs_rate(JsVal, String, Double) -> JsVal
+
+pub fn mc_normalize_context(JsVal) -> JsVal
+
+pub fn mc_normalize_tags(JsVal) -> JsVal
+
+pub fn mc_normalize_tags_csv(String) -> JsVal
+
+pub fn mc_parse_rating(String) -> JsVal
+
+pub fn mc_practice_advance_session(JsVal, String) -> JsVal
+
+pub fn mc_practice_build_session(JsVal, JsVal, Double, Bool, Double) -> JsVal
+
+pub fn mc_practice_ready_count(JsVal, JsVal, Double) -> Int32
+
+pub fn mc_practice_select(JsVal, JsVal, Double, Bool, Double) -> JsVal
+
+pub fn mc_search_filter_cards(JsVal, String, Double) -> JsVal
+
+pub fn mc_starter_deck() -> JsVal
+
+pub fn mc_sync_apply_mutation(JsVal, JsVal) -> JsVal
+
+pub fn mc_sync_reconcile(JsVal, JsVal, JsVal, JsVal, JsVal, Double) -> JsVal
+
+pub fn mc_sync_replay_pending(JsVal, JsVal, JsVal, Double) -> JsVal
+
+pub fn mc_validate_server_url(String) -> JsVal
+
+// Errors
+
+// Types and methods
+#external
+pub type JsVal
+
+// Type aliases
+
+// Traits
