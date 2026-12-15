@@ -227,4 +227,335 @@ final class MoonCoreTests: XCTestCase {
             }
         }
     }
+
+    func testMarkdownParsingDelegatesToCore() {
+        let input = """
+        # Title
+
+        Hello **world** and *italic* and ~~gone~~ `code` [link](https://example.com) ![pic](https://example.com/a.png)
+
+        - one
+        - two
+
+        3. third
+        4. fourth
+
+        > quoted *text*
+
+        ```js
+        let x = 1
+        ```
+
+        | Name | Value |
+        | --- | :---: |
+        | **A** | `x` |
+        | B | 2 |
+
+        ---
+        """
+        let blocks = MoonCore.parseMarkdown(input).blocks
+        XCTAssertEqual(blocks.count, 8)
+        XCTAssertEqual(blocks[0], .heading(level: 1, children: [.text("Title")]))
+        XCTAssertEqual(blocks[1], .paragraph([
+            .text("Hello "),
+            .strong([.text("world")]),
+            .text(" and "),
+            .em([.text("italic")]),
+            .text(" and "),
+            .strike([.text("gone")]),
+            .text(" "),
+            .code("code"),
+            .text(" "),
+            .link(url: "https://example.com", children: [.text("link")]),
+            .text(" "),
+            .image(alt: "pic", url: "https://example.com/a.png")
+        ]))
+        XCTAssertEqual(blocks[2], .bulletList([[.text("one")], [.text("two")]]))
+        XCTAssertEqual(blocks[3], .orderedList(start: 3, items: [[.text("third")], [.text("fourth")]]))
+        XCTAssertEqual(blocks[4], .blockquote([.paragraph([.text("quoted "), .em([.text("text")])])]))
+        XCTAssertEqual(blocks[5], .codeBlock(lang: "js", code: "let x = 1"))
+        XCTAssertEqual(blocks[6], .table(
+            headers: [[.text("Name")], [.text("Value")]],
+            rows: [
+                [[.strong([.text("A")])], [.code("x")]],
+                [[.text("B")], [.text("2")]]
+            ]
+        ))
+        XCTAssertEqual(blocks[7], .horizontalRule)
+    }
+
+    func testMarkdownSafetyAndURLSanitization() {
+        XCTAssertEqual(
+            MoonCore.parseMarkdown("<script>alert(1)</script>").blocks,
+            [.paragraph([.text("<script>alert(1)</script>")])]
+        )
+        XCTAssertEqual(
+            MoonCore.parseMarkdown("[bad](javascript:alert(1))").blocks,
+            [.paragraph([.text("bad")])]
+        )
+        XCTAssertEqual(
+            MoonCore.parseMarkdown("![bad](javascript:alert(1))").blocks,
+            [.paragraph([.text("bad")])]
+        )
+        XCTAssertEqual(MoonCore.sanitizeURL("https://example.com/a"), "https://example.com/a")
+        XCTAssertEqual(MoonCore.sanitizeURL("  /relative/path \t"), "/relative/path")
+        XCTAssertNil(MoonCore.sanitizeURL("javascript:alert(1)"))
+        XCTAssertNil(MoonCore.sanitizeURL("  JaVaScRiPt:foo"))
+        XCTAssertNil(MoonCore.sanitizeURL("data:text/html,hi"))
+        XCTAssertNil(MoonCore.sanitizeURL("//evil.example/x"))
+    }
+
+    func testClientStoreBuildOperationsDelegateToCore() throws {
+        let stamp = "2026-12-09T00:00:00.000Z"
+        let previous = CardRecord(
+            uuid: "card-1",
+            front: "Ahorita",
+            back: "Right now",
+            tags: ["slang", "time"],
+            context: "Mexican dialect",
+            createdAt: "2026-12-01T00:00:00.000Z"
+        )
+
+        let createDraft = CardDraft(
+            uuid: "card-2",
+            front: "  ¿Qué onda?  ",
+            back: "  What's up?  ",
+            tags: ["#Spanish", "slang", "spanish"],
+            context: "  Casual greeting  ",
+            flagged: true
+        )
+        let created = try MoonCore.storeBuildCreateCard(
+            draft: createDraft,
+            mutationId: "m-create",
+            nowIso: stamp
+        )
+        XCTAssertEqual(created.card.front, "¿Qué onda?")
+        XCTAssertEqual(created.card.back, "What's up?")
+        XCTAssertEqual(created.card.tags, ["slang", "spanish"])
+        XCTAssertEqual(created.card.context, "Casual greeting")
+        XCTAssertTrue(created.card.flagged)
+        XCTAssertEqual(created.mutation.id, "m-create")
+        XCTAssertEqual(created.mutation.type, .create)
+        XCTAssertEqual(created.mutation.context, "Casual greeting")
+
+        let unchangedDraft = CardDraft(
+            uuid: "card-1",
+            front: "  Ahorita  ",
+            back: " Right now ",
+            tags: ["time", "#SLANG"],
+            context: "  Mexican dialect  ",
+            flagged: false
+        )
+        XCTAssertNil(try MoonCore.storeBuildUpdateCard(
+            previous: previous,
+            draft: unchangedDraft,
+            mutationId: "m-noop",
+            nowIso: stamp
+        ))
+
+        let updateDraft = CardDraft(
+            uuid: "card-1",
+            front: "Ahorita",
+            back: "In a moment",
+            tags: ["time", "slang"],
+            context: "Mexican dialect",
+            flagged: true
+        )
+        let updated = try XCTUnwrap(try MoonCore.storeBuildUpdateCard(
+            previous: previous,
+            draft: updateDraft,
+            mutationId: "m-update",
+            nowIso: stamp
+        ))
+        XCTAssertEqual(updated.card.back, "In a moment")
+        XCTAssertEqual(updated.card.updatedAt, stamp)
+        XCTAssertTrue(updated.card.flagged)
+        XCTAssertEqual(updated.mutation.type, .update)
+        XCTAssertEqual(updated.mutation.back, "In a moment")
+        XCTAssertNil(updated.mutation.front)
+        XCTAssertNil(updated.mutation.tags)
+        XCTAssertNil(updated.mutation.context)
+        XCTAssertEqual(updated.mutation.flagged, true)
+        XCTAssertEqual(updated.mutation.timestamp, stamp)
+
+        let deleted = MoonCore.storeBuildDeleteCards(
+            cards: [previous, created.card],
+            uuids: ["card-1"],
+            mutationIds: ["m-delete"],
+            nowIso: stamp
+        )
+        XCTAssertEqual(deleted.cards.map(\.uuid), ["card-2"])
+        XCTAssertEqual(deleted.mutations.count, 1)
+        XCTAssertEqual(deleted.mutations.first?.id, "m-delete")
+        XCTAssertEqual(deleted.mutations.first?.type, .delete)
+        XCTAssertNil(deleted.mutations.first?.context)
+
+        let rateTime = try XCTUnwrap(Wire.date("2026-12-08T12:34:56.789Z"))
+        let rated = MoonCore.storeBuildRateCard(
+            card: previous,
+            rating: .good,
+            mode: .choice,
+            reviewId: "review-1",
+            at: rateTime
+        )
+        XCTAssertEqual(rated.card.timesReviewed, 1)
+        XCTAssertEqual(rated.card.lastRating, .good)
+        XCTAssertEqual(rated.review.clientReviewId, "review-1")
+        XCTAssertEqual(rated.review.cardUuid, "card-1")
+        XCTAssertEqual(rated.review.rating, .good)
+        XCTAssertEqual(rated.review.mode, .choice)
+        XCTAssertEqual(rated.review.reviewedAt, "2026-12-08T12:34:56.789Z")
+    }
+
+    func testClientStoreSyncCoordinatorAndGuardsDelegateToCore() throws {
+        let idle = SyncCoordinatorState()
+        let started = MoonCore.storeSyncRequest(state: idle, fresh: false)
+        XCTAssertEqual(started, .startNow(SyncCoordinatorState(
+            inFlight: true,
+            syncAgain: false,
+            freshRequested: false
+        )))
+        let inFlight = started.state
+        let waiting = MoonCore.storeSyncRequest(state: inFlight, fresh: true)
+        XCTAssertEqual(waiting, .waitInFlight(SyncCoordinatorState(
+            inFlight: true,
+            syncAgain: true,
+            freshRequested: true
+        )))
+        XCTAssertEqual(
+            MoonCore.storeSyncFinish(state: inFlight, online: true, pendingCount: 0),
+            .done(idle)
+        )
+        XCTAssertEqual(
+            MoonCore.storeSyncFinish(state: waiting.state, online: true, pendingCount: 0),
+            .runAgain(SyncCoordinatorState(inFlight: true, syncAgain: false, freshRequested: false))
+        )
+        XCTAssertEqual(
+            MoonCore.storeSyncFinish(state: waiting.state, online: false, pendingCount: 5),
+            .done(idle)
+        )
+
+        XCTAssertEqual(
+            try MoonCore.storeCheckServerSwitch(
+                currentServer: "https://old.example",
+                targetServerRaw: "https://new.example/",
+                pendingCount: 0
+            ),
+            "https://new.example"
+        )
+        XCTAssertEqual(
+            try MoonCore.storeCheckServerSwitch(
+                currentServer: "https://old.example",
+                targetServerRaw: "https://old.example",
+                pendingCount: 5
+            ),
+            "https://old.example"
+        )
+        XCTAssertThrowsError(try MoonCore.storeCheckServerSwitch(
+            currentServer: "https://old.example",
+            targetServerRaw: "https://new.example",
+            pendingCount: 2
+        )) { error in
+            guard case MoonCoreError.bridge(let message) = error else {
+                return XCTFail("Expected bridge error, got \(error)")
+            }
+            XCTAssertTrue(message.contains("queued changes"))
+        }
+        XCTAssertThrowsError(try MoonCore.storeCheckServerSwitch(
+            currentServer: "https://old.example",
+            targetServerRaw: "http://evil.example",
+            pendingCount: 0
+        )) { error in
+            guard case MoonCoreError.bridge(let message) = error else {
+                return XCTFail("Expected bridge error, got \(error)")
+            }
+            XCTAssertTrue(message.contains("HTTPS"))
+        }
+
+        XCTAssertFalse(try MoonCore.storeCheckAccountSwitch(
+            currentUsername: nil,
+            incomingUsername: "alice",
+            pendingCount: 10
+        ))
+        XCTAssertFalse(try MoonCore.storeCheckAccountSwitch(
+            currentUsername: "alice",
+            incomingUsername: "alice",
+            pendingCount: 10
+        ))
+        XCTAssertTrue(try MoonCore.storeCheckAccountSwitch(
+            currentUsername: "alice",
+            incomingUsername: "bob",
+            pendingCount: 0
+        ))
+        XCTAssertThrowsError(try MoonCore.storeCheckAccountSwitch(
+            currentUsername: "alice",
+            incomingUsername: "bob",
+            pendingCount: 1
+        )) { error in
+            guard case MoonCoreError.bridge(let message) = error else {
+                return XCTFail("Expected bridge error, got \(error)")
+            }
+            XCTAssertTrue(message.contains("alice"))
+        }
+
+        XCTAssertEqual(
+            MoonCore.storeCheckChatPrecondition(online: false, signedIn: true, pendingCount: 0, lastSyncError: nil),
+            .blockedOffline
+        )
+        XCTAssertEqual(
+            MoonCore.storeCheckChatPrecondition(online: true, signedIn: false, pendingCount: 0, lastSyncError: nil),
+            .blockedError("Your session expired. Sign in to sync your changes.")
+        )
+        XCTAssertEqual(
+            MoonCore.storeCheckChatPrecondition(online: true, signedIn: true, pendingCount: 2, lastSyncError: nil),
+            .needsSync
+        )
+        XCTAssertEqual(
+            MoonCore.storeCheckChatPrecondition(online: true, signedIn: true, pendingCount: 2, lastSyncError: "offline"),
+            .blockedError("offline")
+        )
+        XCTAssertEqual(
+            MoonCore.storeCheckChatPrecondition(online: true, signedIn: true, pendingCount: 0, lastSyncError: nil),
+            .proceed
+        )
+    }
+
+    func testClientStoreHTTPContractDelegatesToCore() throws {
+        let chat = try XCTUnwrap(MoonCore.storeApiEndpoint(name: "chat"))
+        XCTAssertEqual(chat, HttpEndpointSpec(httpMethod: "POST", path: "chat", timeoutSec: 120, expectAuth: true))
+        let revoke = try XCTUnwrap(MoonCore.storeApiEndpoint(name: "keys_revoke", param: "42"))
+        XCTAssertEqual(revoke, HttpEndpointSpec(httpMethod: "DELETE", path: "keys/42", timeoutSec: 30, expectAuth: true))
+        let status = try XCTUnwrap(MoonCore.storeApiEndpoint(name: "auth_status"))
+        XCTAssertEqual(status, HttpEndpointSpec(httpMethod: "GET", path: "auth/status", timeoutSec: 30, expectAuth: false))
+        XCTAssertNil(MoonCore.storeApiEndpoint(name: "missing"))
+
+        XCTAssertEqual(
+            MoonCore.storeMapHttpError(path: "sync", status: 401, errorField: "Unauthorized"),
+            .unauthorized("Your session expired. Sign in to sync your changes.")
+        )
+        XCTAssertEqual(
+            MoonCore.storeMapHttpError(path: "auth/login", status: 401, errorField: "Invalid username or password."),
+            .serverError(401, "Invalid username or password.")
+        )
+        XCTAssertEqual(
+            MoonCore.storeMapHttpError(path: "auth/login", status: 401, errorField: nil),
+            .serverError(401, "HTTP 401")
+        )
+        XCTAssertEqual(
+            MoonCore.storeMapHttpError(path: "chat", status: 404, errorField: nil),
+            .serverError(404, "This server doesn’t offer card chat yet.")
+        )
+        XCTAssertEqual(
+            MoonCore.storeMapHttpError(path: "chat", status: 404, errorField: ""),
+            .serverError(404, "This server doesn’t offer card chat yet.")
+        )
+        XCTAssertEqual(
+            MoonCore.storeMapHttpError(path: "sync", status: 500, errorField: nil),
+            .serverError(500, "HTTP 500")
+        )
+        XCTAssertEqual(
+            MoonCore.storeMapHttpError(path: "sync", status: 400, errorField: "Bad payload"),
+            .serverError(400, "Bad payload")
+        )
+    }
 }

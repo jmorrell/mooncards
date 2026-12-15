@@ -69,14 +69,17 @@ struct APIClient {
     private struct Keys: Decodable { let keys: [ApiKeyInfo] }
 
     private func request<Response: Decodable>(
-        _ path: String, method: String = "GET", data body: Data? = nil
+        _ endpoint: String, param: String = "", data body: Data? = nil
     ) async throws -> Response {
-        var request = URLRequest(url: baseURL.appending(path: "api").appending(path: path))
-        request.httpMethod = method
+        guard let spec = MoonCore.storeApiEndpoint(name: endpoint, param: param) else {
+            throw APIError.invalidResponse
+        }
+        var request = URLRequest(url: baseURL.appending(path: "api").appending(path: spec.path))
+        request.httpMethod = spec.httpMethod
         request.httpBody = body
+        request.timeoutInterval = TimeInterval(spec.timeoutSec)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
-        if path == "chat" { request.timeoutInterval = 120 }
         if let bearer, !bearer.isEmpty {
             request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
             request.httpShouldHandleCookies = false
@@ -87,56 +90,64 @@ struct APIClient {
         let (data, response) = result
         guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
         guard (200..<300).contains(http.statusCode) else {
-            if http.statusCode == 401 && path != "auth/login" { throw APIError.unauthorized }
-            let fallback = path == "chat" && http.statusCode == 404
-                ? "This server doesn’t offer card chat yet."
-                : HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
             let failure = try? Wire.decoder.decode(Failure.self, from: data)
-            throw APIError.server(http.statusCode, failure?.error ?? fallback)
+            let mapped = MoonCore.storeMapHttpError(
+                path: spec.path,
+                status: http.statusCode,
+                errorField: failure?.error
+            )
+            switch mapped {
+            case .unauthorized:
+                throw APIError.unauthorized
+            case .serverError(let status, let message):
+                throw APIError.server(status, message)
+            case .invalidResponse:
+                throw APIError.invalidResponse
+            }
         }
         do { return try Wire.decoder.decode(Response.self, from: data) }
         catch { throw APIError.invalidResponse }
     }
 
-    func status() async throws -> AuthStatus { try await request("auth/status") }
+    func status() async throws -> AuthStatus { try await request("auth_status") }
 
     func authenticate(username: String, password: String, setup: Bool) async throws -> UserProfile {
         let body = try Wire.encoder.encode(["username": username.trimmed, "password": password])
-        let response: Profile = try await request(setup ? "auth/setup" : "auth/login", method: "POST", data: body)
+        let response: Profile = try await request(setup ? "auth_setup" : "auth_login", data: body)
         return response.user
     }
 
     func logout() async throws {
-        let _: OK = try await request("auth/logout", method: "POST")
+        let _: OK = try await request("auth_logout")
     }
 
     func updateStyle(_ style: CardStyle) async throws -> UserProfile {
         let body = try Wire.encoder.encode(["card_style": style.rawValue])
-        let response: Profile = try await request("profile", method: "PATCH", data: body)
+        let response: Profile = try await request("profile", data: body)
         return response.user
     }
 
     func sync(_ batch: SyncRequest) async throws -> SyncResponse {
-        try await request("sync", method: "POST", data: Wire.encoder.encode(batch))
+        try await request("sync", data: Wire.encoder.encode(batch))
     }
 
-    func seedStarterDeck() async throws -> StarterResult { try await request("starter-deck", method: "POST") }
+    func seedStarterDeck() async throws -> StarterResult { try await request("starter_deck") }
 
     func listKeys() async throws -> [ApiKeyInfo] {
-        let response: Keys = try await request("keys")
+        let response: Keys = try await request("keys_list")
         return response.keys
     }
 
     func mintKey(name: String) async throws -> MintedKey {
-        try await request("keys", method: "POST", data: Wire.encoder.encode(["name": name]))
+        try await request("keys_mint", data: Wire.encoder.encode(["name": name]))
     }
 
     func revokeKey(id: Int) async throws {
-        let _: OK = try await request("keys/\(id)", method: "DELETE")
+        let _: OK = try await request("keys_revoke", param: String(id))
     }
 
     func chat(_ body: ChatRequest) async throws -> ChatResponse {
-        try await request("chat", method: "POST", data: Wire.encoder.encode(body))
+        try await request("chat", data: Wire.encoder.encode(body))
     }
 }
 

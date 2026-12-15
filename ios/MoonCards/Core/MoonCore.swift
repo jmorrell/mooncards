@@ -157,6 +157,121 @@ enum MoonCore {
         let card: CardRecord
     }
 
+    private struct ParseMarkdownRequest: Encodable {
+        let op: String
+        let input: String
+    }
+
+    private struct SanitizeURLRequest: Encodable {
+        let op: String
+        let raw: String
+    }
+
+    private struct StoreBuildCreateCardRequest: Encodable {
+        let op: String
+        let draft: CardDraft
+        let mutationId: String
+        let nowIso: String
+    }
+
+    private struct StoreBuildUpdateCardRequest: Encodable {
+        let op: String
+        let previous: CardRecord
+        let draft: CardDraft
+        let mutationId: String
+        let nowIso: String
+    }
+
+    private struct StoreBuildDeleteCardsRequest: Encodable {
+        let op: String
+        let cards: [CardRecord]
+        let uuids: [String]
+        let mutationIds: [String]
+        let nowIso: String
+    }
+
+    private struct StoreBuildRateCardRequest: Encodable {
+        let op: String
+        let card: CardRecord
+        let rating: String
+        let mode: String
+        let reviewId: String
+        let nowMs: String
+    }
+
+    private struct StoreSyncRequestRequest: Encodable {
+        let op: String
+        let coord: SyncCoordinatorState
+        let fresh: Bool
+    }
+
+    private struct StoreSyncFinishRequest: Encodable {
+        let op: String
+        let coord: SyncCoordinatorState
+        let online: Bool
+        let pendingCount: Int
+    }
+
+    private struct StoreCheckServerSwitchRequest: Encodable {
+        let op: String
+        let currentServer: String
+        let targetServerRaw: String
+        let pendingCount: Int
+    }
+
+    private struct StoreCheckAccountSwitchRequest: Encodable {
+        let op: String
+        let currentUsername: String?
+        let incomingUsername: String
+        let pendingCount: Int
+    }
+
+    private struct StoreCheckChatPreconditionRequest: Encodable {
+        let op: String
+        let online: Bool
+        let signedIn: Bool
+        let pendingCount: Int
+        let lastSyncError: String?
+    }
+
+    private struct StoreApiEndpointRequest: Encodable {
+        let op: String
+        let name: String
+        let param: String
+    }
+
+    private struct StoreMapHttpErrorRequest: Encodable {
+        let op: String
+        let path: String
+        let status: Int
+        let errorField: String?
+    }
+
+    private struct StoreCardMutationResult: Decodable {
+        let card: CardRecord
+        let mutation: PendingMutation
+    }
+
+    private struct StoreUpdateCardResult: Decodable {
+        let changed: Bool
+        let card: CardRecord?
+        let mutation: PendingMutation?
+    }
+
+    private struct StoreDeleteCardsResult: Decodable {
+        let cards: [CardRecord]
+        let mutations: [PendingMutation]
+    }
+
+    private struct StoreRateCardResult: Decodable {
+        let card: CardRecord
+        let review: PendingReview
+    }
+
+    private struct StoreAccountSwitchResult: Decodable {
+        let clearCache: Bool
+    }
+
     private static func nowMs(_ date: Date) -> String {
         String(Int64((date.timeIntervalSince1970 * 1000).rounded()))
     }
@@ -530,6 +645,235 @@ enum MoonCore {
             try call(
                 FormatClipboardCardRequest(op: "format_clipboard_card", card: card),
                 as: String.self
+            )
+        }
+    }
+
+    // MARK: - Markdown
+
+    static func parseMarkdown(_ input: String) -> MarkdownDoc {
+        perform("parse_markdown", fallback: MarkdownDoc()) {
+            try call(
+                ParseMarkdownRequest(op: "parse_markdown", input: input),
+                as: MarkdownDoc.self
+            )
+        }
+    }
+
+    static func sanitizeURL(_ raw: String) -> String? {
+        performOptional("sanitize_url") {
+            try callOptional(
+                SanitizeURLRequest(op: "sanitize_url", raw: raw),
+                as: String.self
+            )
+        }
+    }
+
+    // MARK: - Client store
+
+    static func storeBuildCreateCard(
+        draft: CardDraft,
+        mutationId: String,
+        nowIso: String
+    ) throws -> (card: CardRecord, mutation: PendingMutation) {
+        let result = try call(
+            StoreBuildCreateCardRequest(
+                op: "store_build_create_card",
+                draft: draft,
+                mutationId: mutationId,
+                nowIso: nowIso
+            ),
+            as: StoreCardMutationResult.self
+        )
+        return (result.card, result.mutation)
+    }
+
+    static func storeBuildUpdateCard(
+        previous: CardRecord,
+        draft: CardDraft,
+        mutationId: String,
+        nowIso: String
+    ) throws -> (card: CardRecord, mutation: PendingMutation)? {
+        let result = try call(
+            StoreBuildUpdateCardRequest(
+                op: "store_build_update_card",
+                previous: previous,
+                draft: draft,
+                mutationId: mutationId,
+                nowIso: nowIso
+            ),
+            as: StoreUpdateCardResult.self
+        )
+        guard result.changed, let card = result.card, let mutation = result.mutation else {
+            return nil
+        }
+        return (card, mutation)
+    }
+
+    static func storeBuildDeleteCards(
+        cards: [CardRecord],
+        uuids: [String],
+        mutationIds: [String],
+        nowIso: String = Wire.timestamp()
+    ) -> (cards: [CardRecord], mutations: [PendingMutation]) {
+        perform("store_build_delete_cards", fallback: (cards: cards, mutations: [])) {
+            let result = try call(
+                StoreBuildDeleteCardsRequest(
+                    op: "store_build_delete_cards",
+                    cards: cards,
+                    uuids: uuids,
+                    mutationIds: mutationIds,
+                    nowIso: nowIso
+                ),
+                as: StoreDeleteCardsResult.self
+            )
+            return (result.cards, result.mutations)
+        }
+    }
+
+    static func storeBuildRateCard(
+        card: CardRecord,
+        rating: Rating,
+        mode: ReviewMode,
+        reviewId: String,
+        at now: Date = .now
+    ) -> (card: CardRecord, review: PendingReview) {
+        let fallbackReview = PendingReview(
+            clientReviewId: reviewId,
+            cardUuid: card.uuid,
+            rating: rating,
+            mode: mode,
+            reviewedAt: Wire.timestamp(now)
+        )
+        return perform("store_build_rate_card", fallback: (card: card, review: fallbackReview)) {
+            let result = try call(
+                StoreBuildRateCardRequest(
+                    op: "store_build_rate_card",
+                    card: card,
+                    rating: rating.rawValue,
+                    mode: mode.rawValue,
+                    reviewId: reviewId,
+                    nowMs: nowMs(now)
+                ),
+                as: StoreRateCardResult.self
+            )
+            return (result.card, result.review)
+        }
+    }
+
+    static func storeSyncRequest(state: SyncCoordinatorState, fresh: Bool) -> SyncStartDecision {
+        perform("store_sync_request", fallback: .startNow(state)) {
+            try call(
+                StoreSyncRequestRequest(op: "store_sync_request", coord: state, fresh: fresh),
+                as: SyncStartDecision.self
+            )
+        }
+    }
+
+    static func storeSyncFinish(
+        state: SyncCoordinatorState,
+        online: Bool,
+        pendingCount: Int
+    ) -> SyncFinishDecision {
+        perform("store_sync_finish", fallback: .done(SyncCoordinatorState())) {
+            try call(
+                StoreSyncFinishRequest(
+                    op: "store_sync_finish",
+                    coord: state,
+                    online: online,
+                    pendingCount: pendingCount
+                ),
+                as: SyncFinishDecision.self
+            )
+        }
+    }
+
+    static func storeCheckServerSwitch(
+        currentServer: String,
+        targetServerRaw: String,
+        pendingCount: Int
+    ) throws -> String {
+        try call(
+            StoreCheckServerSwitchRequest(
+                op: "store_check_server_switch",
+                currentServer: currentServer,
+                targetServerRaw: targetServerRaw,
+                pendingCount: pendingCount
+            ),
+            as: String.self
+        )
+    }
+
+    static func storeCheckAccountSwitch(
+        currentUsername: String?,
+        incomingUsername: String,
+        pendingCount: Int
+    ) throws -> Bool {
+        let result = try call(
+            StoreCheckAccountSwitchRequest(
+                op: "store_check_account_switch",
+                currentUsername: currentUsername,
+                incomingUsername: incomingUsername,
+                pendingCount: pendingCount
+            ),
+            as: StoreAccountSwitchResult.self
+        )
+        return result.clearCache
+    }
+
+    static func storeCheckChatPrecondition(
+        online: Bool,
+        signedIn: Bool,
+        pendingCount: Int,
+        lastSyncError: String?
+    ) -> ChatGuardResult {
+        let fallback: ChatGuardResult
+        if !online {
+            fallback = .blockedOffline
+        } else if !signedIn {
+            fallback = .blockedError("Your session expired. Sign in to sync your changes.")
+        } else if pendingCount > 0 {
+            fallback = lastSyncError.map(ChatGuardResult.blockedError) ?? .needsSync
+        } else {
+            fallback = .proceed
+        }
+        return perform("store_check_chat_precondition", fallback: fallback) {
+            try call(
+                StoreCheckChatPreconditionRequest(
+                    op: "store_check_chat_precondition",
+                    online: online,
+                    signedIn: signedIn,
+                    pendingCount: pendingCount,
+                    lastSyncError: lastSyncError
+                ),
+                as: ChatGuardResult.self
+            )
+        }
+    }
+
+    static func storeApiEndpoint(name: String, param: String = "") -> HttpEndpointSpec? {
+        performOptional("store_api_endpoint") {
+            try callOptional(
+                StoreApiEndpointRequest(op: "store_api_endpoint", name: name, param: param),
+                as: HttpEndpointSpec.self
+            )
+        }
+    }
+
+    static func storeMapHttpError(
+        path: String,
+        status: Int,
+        errorField: String?
+    ) -> MappedApiError {
+        perform("store_map_http_error", fallback: .serverError(status, "HTTP \(status)")) {
+            try call(
+                StoreMapHttpErrorRequest(
+                    op: "store_map_http_error",
+                    path: path,
+                    status: status,
+                    errorField: errorField
+                ),
+                as: MappedApiError.self
             )
         }
     }
