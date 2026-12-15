@@ -179,9 +179,11 @@ extension PendingMutation {
         back = try fields.decodeIfPresent(String.self, forKey: .back)
         tags = try fields.decodeIfPresent([String].self, forKey: .tags)
         if fields.contains(.context) {
-            context = try fields.decodeNil(forKey: .context)
-                ? ""
-                : fields.decode(String.self, forKey: .context)
+            if try fields.decodeNil(forKey: .context) {
+                context = ""
+            } else {
+                context = try fields.decode(String.self, forKey: .context)
+            }
         } else {
             context = nil
         }
@@ -222,6 +224,381 @@ struct DailyActivity: Codable, Identifiable, Equatable {
     let date: String
     var count: Int
     var id: String { date }
+}
+
+struct CardDraft: Codable, Equatable {
+    var uuid: String
+    var front: String
+    var back: String
+    var tags: [String] = []
+    var context: String?
+    var flagged: Bool = false
+}
+
+struct MarkdownDoc: Codable, Equatable {
+    var blocks: [MarkdownBlock] = []
+
+    init(blocks: [MarkdownBlock] = []) {
+        self.blocks = blocks
+    }
+}
+
+enum MarkdownBlock: Codable, Equatable {
+    case paragraph([MarkdownInline])
+    case heading(level: Int, children: [MarkdownInline])
+    case codeBlock(lang: String?, code: String)
+    case blockquote([MarkdownBlock])
+    case bulletList([[MarkdownInline]])
+    case orderedList(start: Int, items: [[MarkdownInline]])
+    case table(headers: [[MarkdownInline]], rows: [[[MarkdownInline]]])
+    case horizontalRule
+
+    private enum CodingKeys: String, CodingKey {
+        case type, children, level, lang, code, blocks, items, start, headers, rows
+    }
+
+    private enum Kind: String, Codable {
+        case paragraph
+        case heading
+        case codeBlock = "code_block"
+        case blockquote
+        case bulletList = "bullet_list"
+        case orderedList = "ordered_list"
+        case table
+        case horizontalRule = "hr"
+    }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        switch try fields.decode(Kind.self, forKey: .type) {
+        case .paragraph:
+            self = .paragraph(try fields.decode([MarkdownInline].self, forKey: .children))
+        case .heading:
+            self = .heading(
+                level: try fields.decode(Int.self, forKey: .level),
+                children: try fields.decode([MarkdownInline].self, forKey: .children)
+            )
+        case .codeBlock:
+            self = .codeBlock(
+                lang: try fields.decodeIfPresent(String.self, forKey: .lang),
+                code: try fields.decode(String.self, forKey: .code)
+            )
+        case .blockquote:
+            self = .blockquote(try fields.decode([MarkdownBlock].self, forKey: .blocks))
+        case .bulletList:
+            self = .bulletList(try fields.decode([[MarkdownInline]].self, forKey: .items))
+        case .orderedList:
+            self = .orderedList(
+                start: try fields.decode(Int.self, forKey: .start),
+                items: try fields.decode([[MarkdownInline]].self, forKey: .items)
+            )
+        case .table:
+            self = .table(
+                headers: try fields.decode([[MarkdownInline]].self, forKey: .headers),
+                rows: try fields.decode([[[MarkdownInline]]].self, forKey: .rows)
+            )
+        case .horizontalRule:
+            self = .horizontalRule
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .paragraph(let children):
+            try fields.encode(Kind.paragraph, forKey: .type)
+            try fields.encode(children, forKey: .children)
+        case .heading(let level, let children):
+            try fields.encode(Kind.heading, forKey: .type)
+            try fields.encode(level, forKey: .level)
+            try fields.encode(children, forKey: .children)
+        case .codeBlock(let lang, let code):
+            try fields.encode(Kind.codeBlock, forKey: .type)
+            try fields.encode(lang, forKey: .lang)
+            try fields.encode(code, forKey: .code)
+        case .blockquote(let blocks):
+            try fields.encode(Kind.blockquote, forKey: .type)
+            try fields.encode(blocks, forKey: .blocks)
+        case .bulletList(let items):
+            try fields.encode(Kind.bulletList, forKey: .type)
+            try fields.encode(items, forKey: .items)
+        case .orderedList(let start, let items):
+            try fields.encode(Kind.orderedList, forKey: .type)
+            try fields.encode(start, forKey: .start)
+            try fields.encode(items, forKey: .items)
+        case .table(let headers, let rows):
+            try fields.encode(Kind.table, forKey: .type)
+            try fields.encode(headers, forKey: .headers)
+            try fields.encode(rows, forKey: .rows)
+        case .horizontalRule:
+            try fields.encode(Kind.horizontalRule, forKey: .type)
+        }
+    }
+}
+
+enum MarkdownInline: Codable, Equatable {
+    case text(String)
+    case strong([MarkdownInline])
+    case em([MarkdownInline])
+    case strike([MarkdownInline])
+    case code(String)
+    case link(url: String, children: [MarkdownInline])
+    case image(alt: String, url: String)
+    case lineBreak
+
+    private enum CodingKeys: String, CodingKey {
+        case type, text, children, code, url, alt, lineBreak
+    }
+
+    private enum Kind: String, Codable {
+        case text, strong, em, strike, code, link, image
+        case lineBreak = "line_break"
+    }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        switch try fields.decode(Kind.self, forKey: .type) {
+        case .text:
+            self = .text(try fields.decode(String.self, forKey: .text))
+        case .strong:
+            self = .strong(try fields.decode([MarkdownInline].self, forKey: .children))
+        case .em:
+            self = .em(try fields.decode([MarkdownInline].self, forKey: .children))
+        case .strike:
+            self = .strike(try fields.decode([MarkdownInline].self, forKey: .children))
+        case .code:
+            self = .code(try fields.decode(String.self, forKey: .code))
+        case .link:
+            self = .link(
+                url: try fields.decode(String.self, forKey: .url),
+                children: try fields.decode([MarkdownInline].self, forKey: .children)
+            )
+        case .image:
+            self = .image(
+                alt: try fields.decode(String.self, forKey: .alt),
+                url: try fields.decode(String.self, forKey: .url)
+            )
+        case .lineBreak:
+            self = .lineBreak
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .text(let text):
+            try fields.encode(Kind.text, forKey: .type)
+            try fields.encode(text, forKey: .text)
+        case .strong(let children):
+            try fields.encode(Kind.strong, forKey: .type)
+            try fields.encode(children, forKey: .children)
+        case .em(let children):
+            try fields.encode(Kind.em, forKey: .type)
+            try fields.encode(children, forKey: .children)
+        case .strike(let children):
+            try fields.encode(Kind.strike, forKey: .type)
+            try fields.encode(children, forKey: .children)
+        case .code(let code):
+            try fields.encode(Kind.code, forKey: .type)
+            try fields.encode(code, forKey: .code)
+        case .link(let url, let children):
+            try fields.encode(Kind.link, forKey: .type)
+            try fields.encode(url, forKey: .url)
+            try fields.encode(children, forKey: .children)
+        case .image(let alt, let url):
+            try fields.encode(Kind.image, forKey: .type)
+            try fields.encode(alt, forKey: .alt)
+            try fields.encode(url, forKey: .url)
+        case .lineBreak:
+            try fields.encode(Kind.lineBreak, forKey: .type)
+        }
+    }
+}
+
+struct SyncCoordinatorState: Codable, Equatable {
+    var inFlight: Bool = false
+    var syncAgain: Bool = false
+    var freshRequested: Bool = false
+
+    init(inFlight: Bool = false, syncAgain: Bool = false, freshRequested: Bool = false) {
+        self.inFlight = inFlight
+        self.syncAgain = syncAgain
+        self.freshRequested = freshRequested
+    }
+}
+
+enum SyncStartDecision: Codable, Equatable {
+    case startNow(SyncCoordinatorState)
+    case waitInFlight(SyncCoordinatorState)
+
+    var state: SyncCoordinatorState {
+        switch self {
+        case .startNow(let state), .waitInFlight(let state): state
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey { case action, state }
+    private enum Action: String, Codable {
+        case startNow = "start_now"
+        case waitInFlight = "wait_in_flight"
+    }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let action = try fields.decode(Action.self, forKey: .action)
+        let state = try fields.decode(SyncCoordinatorState.self, forKey: .state)
+        switch action {
+        case .startNow: self = .startNow(state)
+        case .waitInFlight: self = .waitInFlight(state)
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .startNow(let state):
+            try fields.encode(Action.startNow, forKey: .action)
+            try fields.encode(state, forKey: .state)
+        case .waitInFlight(let state):
+            try fields.encode(Action.waitInFlight, forKey: .action)
+            try fields.encode(state, forKey: .state)
+        }
+    }
+}
+
+enum SyncFinishDecision: Codable, Equatable {
+    case done(SyncCoordinatorState)
+    case runAgain(SyncCoordinatorState)
+
+    var state: SyncCoordinatorState {
+        switch self {
+        case .done(let state), .runAgain(let state): state
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey { case action, state }
+    private enum Action: String, Codable {
+        case done
+        case runAgain = "run_again"
+    }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let action = try fields.decode(Action.self, forKey: .action)
+        let state = try fields.decode(SyncCoordinatorState.self, forKey: .state)
+        switch action {
+        case .done: self = .done(state)
+        case .runAgain: self = .runAgain(state)
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .done(let state):
+            try fields.encode(Action.done, forKey: .action)
+            try fields.encode(state, forKey: .state)
+        case .runAgain(let state):
+            try fields.encode(Action.runAgain, forKey: .action)
+            try fields.encode(state, forKey: .state)
+        }
+    }
+}
+
+enum ChatGuardResult: Codable, Equatable {
+    case proceed
+    case needsSync
+    case blockedOffline
+    case blockedError(String)
+
+    private enum CodingKeys: String, CodingKey { case status, error }
+    private enum Status: String, Codable {
+        case proceed
+        case needsSync = "needs_sync"
+        case blockedOffline = "blocked_offline"
+        case blockedError = "blocked_error"
+    }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        switch try fields.decode(Status.self, forKey: .status) {
+        case .proceed:
+            self = .proceed
+        case .needsSync:
+            self = .needsSync
+        case .blockedOffline:
+            self = .blockedOffline
+        case .blockedError:
+            self = .blockedError(try fields.decodeIfPresent(String.self, forKey: .error) ?? "")
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .proceed:
+            try fields.encode(Status.proceed, forKey: .status)
+        case .needsSync:
+            try fields.encode(Status.needsSync, forKey: .status)
+        case .blockedOffline:
+            try fields.encode(Status.blockedOffline, forKey: .status)
+        case .blockedError(let message):
+            try fields.encode(Status.blockedError, forKey: .status)
+            try fields.encode(message, forKey: .error)
+        }
+    }
+}
+
+struct HttpEndpointSpec: Codable, Equatable {
+    var httpMethod: String
+    var path: String
+    var timeoutSec: Int
+    var expectAuth: Bool
+}
+
+enum MappedApiError: Codable, Equatable {
+    case unauthorized(String)
+    case serverError(Int, String)
+    case invalidResponse(String)
+
+    private enum CodingKeys: String, CodingKey { case kind, status, message }
+    private enum Kind: String, Codable {
+        case unauthorized
+        case serverError = "server_error"
+        case invalidResponse = "invalid_response"
+    }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let message = try fields.decodeIfPresent(String.self, forKey: .message) ?? ""
+        switch try fields.decode(Kind.self, forKey: .kind) {
+        case .unauthorized:
+            self = .unauthorized(message)
+        case .serverError:
+            self = .serverError(
+                try fields.decodeIfPresent(Int.self, forKey: .status) ?? 0,
+                message
+            )
+        case .invalidResponse:
+            self = .invalidResponse(message)
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .unauthorized(let message):
+            try fields.encode(Kind.unauthorized, forKey: .kind)
+            try fields.encode(message, forKey: .message)
+        case .serverError(let status, let message):
+            try fields.encode(Kind.serverError, forKey: .kind)
+            try fields.encode(status, forKey: .status)
+            try fields.encode(message, forKey: .message)
+        case .invalidResponse(let message):
+            try fields.encode(Kind.invalidResponse, forKey: .kind)
+            try fields.encode(message, forKey: .message)
+        }
+    }
 }
 
 struct SyncRequest: Codable {

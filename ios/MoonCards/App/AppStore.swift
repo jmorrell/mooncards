@@ -21,7 +21,7 @@ final class AppStore {
     @ObservationIgnored private var connectivity: Connectivity?
     @ObservationIgnored private var scheduledSync: Task<Void, Never>?
     @ObservationIgnored private var syncTask: Task<Void, Never>?
-    @ObservationIgnored private var refreshAgain = false
+    @ObservationIgnored private var syncCoordinator = SyncCoordinatorState()
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private let disk: OfflineStore
     @ObservationIgnored private let writer = DispatchQueue(label: "com.jmorrell.mooncards.persistence", qos: .userInitiated)
@@ -90,10 +90,12 @@ final class AppStore {
         initialized = nil
         defer { checking = false }
         do {
-            let server = try APIClient.validatedURL(text)
-            if server != snapshot.server, pendingCount > 0 {
-                throw APIError.server(409, "Sign in to \(snapshot.server.host() ?? "your previous server") to sync queued changes before switching servers.")
-            }
+            let cleaned = try MoonCore.storeCheckServerSwitch(
+                currentServer: snapshot.server.absoluteString,
+                targetServerRaw: text,
+                pendingCount: pendingCount
+            )
+            guard let server = URL(string: cleaned) else { throw APIError.invalidURL }
             let client = APIClient(baseURL: server, session: api.session)
             let status = try await client.status()
             if server != snapshot.server { snapshot = OfflineSnapshot(server: server) }
@@ -107,11 +109,15 @@ final class AppStore {
     }
 
     private func accept(_ user: UserProfile, client: APIClient) throws {
-        if let owner = snapshot.user?.username, owner != user.username {
-            guard pendingCount == 0 else {
-                throw APIError.server(409, "Sign in as \(owner) to sync pending changes first.")
-            }
-            snapshot = OfflineSnapshot(server: client.baseURL)
+        do {
+            let clearCache = try MoonCore.storeCheckAccountSwitch(
+                currentUsername: snapshot.user?.username,
+                incomingUsername: user.username,
+                pendingCount: pendingCount
+            )
+            if clearCache { snapshot = OfflineSnapshot(server: client.baseURL) }
+        } catch {
+            throw APIError.server(409, error.localizedDescription)
         }
         if client.bearer != nil || snapshot.usesBearer {
             try SignInKey.store(client.bearer, for: client.baseURL)
@@ -176,49 +182,97 @@ final class AppStore {
     func card(_ id: String) -> CardRecord? { cards.first { $0.id == id } }
 
     func save(_ draft: CardRecord, creating: Bool) {
-        let front = draft.front.trimmed, back = draft.back.trimmed
-        guard !front.isEmpty, !back.isEmpty else { return }
-        let tags = normalizeTags(draft.tags)
-        let context = draft.context?.trimmed ?? ""
+        let cardDraft = CardDraft(
+            uuid: draft.uuid,
+            front: draft.front,
+            back: draft.back,
+            tags: draft.tags,
+            context: draft.context,
+            flagged: draft.flagged
+        )
+        let mutationId = Wire.id()
+        let nowIso = Wire.timestamp()
         if creating {
-            enqueue(PendingMutation(type: .create, cardUuid: draft.uuid, front: front, back: back,
-                                    tags: tags, context: context.isEmpty ? nil : context, flagged: draft.flagged))
+            do {
+                let result = try MoonCore.storeBuildCreateCard(
+                    draft: cardDraft,
+                    mutationId: mutationId,
+                    nowIso: nowIso
+                )
+                snapshot.mutations.append(result.mutation)
+                if let index = snapshot.cards.firstIndex(where: { $0.uuid == result.card.uuid }) {
+                    snapshot.cards[index] = result.card
+                } else {
+                    snapshot.cards.append(result.card)
+                }
+                changed()
+            } catch { return }
         } else if let previous = card(draft.id) {
-            var patch = PendingMutation(type: .update, cardUuid: draft.uuid)
-            if previous.front != front { patch.front = front }
-            if previous.back != back { patch.back = back }
-            if previous.tags != tags { patch.tags = tags }
-            if (previous.context ?? "") != context { patch.context = context }
-            if previous.flagged != draft.flagged { patch.flagged = draft.flagged }
-            guard patch.front != nil || patch.back != nil || patch.tags != nil ||
-                    patch.context != nil || patch.flagged != nil else { return }
-            enqueue(patch)
+            do {
+                guard let result = try MoonCore.storeBuildUpdateCard(
+                    previous: previous,
+                    draft: cardDraft,
+                    mutationId: mutationId,
+                    nowIso: nowIso
+                ) else { return }
+                snapshot.mutations.append(result.mutation)
+                if let index = snapshot.cards.firstIndex(where: { $0.uuid == result.card.uuid }) {
+                    snapshot.cards[index] = result.card
+                }
+                changed()
+            } catch { return }
         }
     }
 
     func toggleFlag(_ id: String) {
-        guard let card = card(id) else { return }
-        enqueue(PendingMutation(type: .update, cardUuid: id, flagged: !card.flagged))
-    }
-
-    private func enqueue(_ mutation: PendingMutation) {
-        snapshot.mutations.append(mutation)
-        snapshot.apply(mutation)
-        changed()
+        guard let existing = card(id) else { return }
+        let draft = CardDraft(
+            uuid: existing.uuid,
+            front: existing.front,
+            back: existing.back,
+            tags: existing.tags,
+            context: existing.context,
+            flagged: !existing.flagged
+        )
+        do {
+            guard let result = try MoonCore.storeBuildUpdateCard(
+                previous: existing,
+                draft: draft,
+                mutationId: Wire.id(),
+                nowIso: Wire.timestamp()
+            ) else { return }
+            snapshot.mutations.append(result.mutation)
+            if let index = snapshot.cards.firstIndex(where: { $0.uuid == result.card.uuid }) {
+                snapshot.cards[index] = result.card
+            }
+            changed()
+        } catch { return }
     }
 
     func delete(_ ids: Set<String>) {
-        let targets = cards.filter { ids.contains($0.uuid) }
-        snapshot.mutations += targets.map { PendingMutation(type: .delete, cardUuid: $0.uuid) }
-        snapshot.cards.removeAll { ids.contains($0.uuid) }
+        let uuids = snapshot.cards.filter { ids.contains($0.uuid) }.map(\.uuid)
+        guard !uuids.isEmpty else { return }
+        let result = MoonCore.storeBuildDeleteCards(
+            cards: snapshot.cards,
+            uuids: uuids,
+            mutationIds: uuids.map { _ in Wire.id() },
+            nowIso: Wire.timestamp()
+        )
+        snapshot.cards = result.cards
+        snapshot.mutations += result.mutations
         changed()
     }
 
     func rate(_ id: String, grade: Rating, mode: ReviewMode) {
-        guard card(id) != nil else { return }
-        let review = PendingReview(cardUuid: id, rating: grade, mode: mode, reviewedAt: Wire.timestamp())
-        snapshot.reviews.append(review)
-        snapshot.apply(review)
+        guard let existing = card(id) else { return }
+        let result = MoonCore.storeBuildRateCard(
+            card: existing,
+            rating: grade,
+            mode: mode,
+            reviewId: Wire.id()
+        )
+        snapshot.reviews.append(result.review)
+        snapshot.apply(result.review)
         changed()
     }
 
@@ -242,17 +296,32 @@ final class AppStore {
     /// Serialize full snapshots, including refreshes requested while a chat mutation is in flight.
     func sync() async {
         guard signedIn, online, !signingOut else { return }
+        let decision = MoonCore.storeSyncRequest(state: syncCoordinator, fresh: false)
+        syncCoordinator = decision.state
+        switch decision {
+        case .waitInFlight:
+            if let syncTask {
+                await syncTask.value
+            } else {
+                syncCoordinator = SyncCoordinatorState()
+            }
+            return
+        case .startNow:
+            break
+        }
         if let syncTask {
-            refreshAgain = true
             await syncTask.value
             return
         }
         let identity = generation
         let task = Task { [self] in
             syncing = true
-            defer { syncing = false; syncTask = nil }
-            repeat {
-                refreshAgain = false
+            defer {
+                syncing = false
+                syncTask = nil
+                syncCoordinator = SyncCoordinatorState()
+            }
+            while true {
                 let batch = snapshot.batch
                 do {
                     if let style = snapshot.pendingStyle {
@@ -277,7 +346,19 @@ final class AppStore {
                     } else { syncError = error.localizedDescription }
                     return
                 }
-            } while online && (refreshAgain || pendingCount > 0)
+                let finish = MoonCore.storeSyncFinish(
+                    state: syncCoordinator,
+                    online: online,
+                    pendingCount: pendingCount
+                )
+                syncCoordinator = finish.state
+                switch finish {
+                case .done:
+                    return
+                case .runAgain:
+                    continue
+                }
+            }
         }
         syncTask = task
         await task.value
@@ -297,13 +378,27 @@ final class AppStore {
     }
 
     func ask(about card: CardRecord, messages: [ChatMessage]) async throws -> ChatResponse {
-        guard online else { throw APIError.offline }
         let identity = generation
         // The worker looks up a stored card before falling back to the supplied snapshot.
         if pendingCount > 0 { await sync() }
-        guard identity == generation, signedIn else { throw APIError.unauthorized }
-        guard online else { throw APIError.offline }
-        if let syncError, pendingCount > 0 { throw APIError.server(503, syncError) }
+        guard identity == generation else { throw APIError.unauthorized }
+        let precondition = MoonCore.storeCheckChatPrecondition(
+            online: online,
+            signedIn: signedIn,
+            pendingCount: pendingCount,
+            lastSyncError: syncError
+        )
+        switch precondition {
+        case .proceed:
+            break
+        case .needsSync:
+            throw APIError.server(503, "Sync your pending changes before asking about this card.")
+        case .blockedOffline:
+            throw APIError.offline
+        case .blockedError(let message):
+            if !signedIn { throw APIError.unauthorized }
+            throw APIError.server(503, message)
+        }
         let latest = self.card(card.uuid) ?? card
         let body = ChatRequest(cardUuid: latest.uuid, cardSnapshot: .init(front: latest.front, back: latest.back,
                                tags: latest.tags, context: latest.context), messages: messages)

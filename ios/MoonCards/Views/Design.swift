@@ -47,20 +47,311 @@ struct MarkdownText: View {
     var style: CardStyle = .sans
     var size: Font.TextStyle = .body
     var weight: Font.Weight = .regular
+    private let doc: MarkdownDoc
 
     init(_ source: String, style: CardStyle = .sans, size: Font.TextStyle = .body, weight: Font.Weight = .regular) {
         self.source = source
         self.style = style
         self.size = size
         self.weight = weight
+        self.doc = MoonCore.parseMarkdown(source)
     }
 
     var body: some View {
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        let value = (try? AttributedString(markdown: source, options: options)) ?? AttributedString(source)
-        Text(value)
+        MarkdownBlocksView(blocks: doc.blocks, style: style, size: size, weight: weight)
+            .foregroundStyle(Color.ink)
+    }
+}
+
+private func markdownPlainText(_ nodes: [MarkdownInline]) -> String {
+    nodes.map { node in
+        switch node {
+        case .text(let value): value
+        case .strong(let children), .em(let children), .strike(let children):
+            markdownPlainText(children)
+        case .code(let value): value
+        case .link(_, let children): markdownPlainText(children)
+        case .image(let alt, _): alt
+        case .lineBreak: "\n"
+        }
+    }.joined()
+}
+
+private func markdownInlineText(_ nodes: [MarkdownInline], size: Font.TextStyle) -> Text {
+    nodes.reduce(Text(verbatim: "")) { partial, node in
+        partial + markdownInlineNodeText(node, size: size)
+    }
+}
+
+private func markdownInlineNodeText(_ node: MarkdownInline, size: Font.TextStyle) -> Text {
+    switch node {
+    case .text(let value):
+        return Text(value)
+    case .strong(let children):
+        return markdownInlineText(children, size: size).bold()
+    case .em(let children):
+        return markdownInlineText(children, size: size).italic()
+    case .strike(let children):
+        return markdownInlineText(children, size: size).strikethrough()
+    case .code(let value):
+        return Text(value)
+            .font(.system(size, design: .monospaced))
+            .foregroundColor(Color.pine)
+    case .link(let url, let children):
+        if let target = URL(string: url), !url.isEmpty {
+            var attributed = AttributedString(markdownPlainText(children))
+            attributed.link = target
+            attributed.foregroundColor = Color.accentColor
+            return Text(attributed).underline()
+        }
+        return markdownInlineText(children, size: size)
+    case .image(let alt, _):
+        return Text(alt)
+    case .lineBreak:
+        return Text("\n")
+    }
+}
+
+private enum MarkdownInlineSegment: Identifiable {
+    case text(Int, [MarkdownInline])
+    case image(Int, alt: String, url: String)
+
+    var id: Int {
+        switch self {
+        case .text(let id, _), .image(let id, _, _): id
+        }
+    }
+}
+
+private func markdownSegments(_ nodes: [MarkdownInline]) -> [MarkdownInlineSegment] {
+    var segments: [MarkdownInlineSegment] = []
+    var pending: [MarkdownInline] = []
+    var index = 0
+    func flush() {
+        guard !pending.isEmpty else { return }
+        segments.append(.text(index, pending))
+        index += 1
+        pending.removeAll()
+    }
+    for node in nodes {
+        if case .image(let alt, let url) = node {
+            flush()
+            segments.append(.image(index, alt: alt, url: url))
+            index += 1
+        } else {
+            pending.append(node)
+        }
+    }
+    flush()
+    return segments
+}
+
+private struct MarkdownParagraphView: View {
+    let nodes: [MarkdownInline]
+    let style: CardStyle
+    let size: Font.TextStyle
+    let weight: Font.Weight
+
+    private var hasImages: Bool {
+        nodes.contains { node in
+            if case .image = node { return true }
+            return false
+        }
+    }
+
+    var body: some View {
+        if hasImages {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(markdownSegments(nodes)) { segment in
+                    switch segment {
+                    case .text(_, let run):
+                        markdownInlineText(run, size: size)
+                            .font(.system(size, design: style.design, weight: weight))
+                            .lineSpacing(3)
+                    case .image(_, let alt, let url):
+                        MarkdownImageView(alt: alt, url: url, style: style, size: size, weight: weight)
+                    }
+                }
+            }
+        } else {
+            markdownInlineText(nodes, size: size)
+                .font(.system(size, design: style.design, weight: weight))
+                .lineSpacing(3)
+        }
+    }
+}
+
+private struct MarkdownImageView: View {
+    let alt: String
+    let url: String
+    let style: CardStyle
+    let size: Font.TextStyle
+    let weight: Font.Weight
+
+    var body: some View {
+        if let target = URL(string: url), !url.isEmpty {
+            AsyncImage(url: target) { phase in
+                switch phase {
+                case .success(let image):
+                    image
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: 340, maxHeight: 240, alignment: .leading)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                case .failure:
+                    placeholder(systemImage: "photo")
+                case .empty:
+                    ProgressView()
+                @unknown default:
+                    placeholder(systemImage: "photo")
+                }
+            }
+        } else {
+            placeholder(systemImage: "photo")
+        }
+    }
+
+    private func placeholder(systemImage: String) -> some View {
+        Label(alt.isEmpty ? "Image" : alt, systemImage: systemImage)
             .font(.system(size, design: style.design, weight: weight))
-            .lineSpacing(3)
+            .foregroundStyle(Color.muted)
+            .padding(.vertical, 4)
+    }
+}
+
+private struct MarkdownBlocksView: View {
+    let blocks: [MarkdownBlock]
+    let style: CardStyle
+    let size: Font.TextStyle
+    let weight: Font.Weight
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                blockView(block)
+            }
+        }
+    }
+
+    private func headingStyle(_ level: Int) -> Font.TextStyle {
+        switch level {
+        case 1: .title
+        case 2: .title2
+        case 3: .title3
+        case 4: .headline
+        case 5: .subheadline
+        default: .body
+        }
+    }
+
+    @ViewBuilder
+    private func blockView(_ block: MarkdownBlock) -> some View {
+        switch block {
+        case .paragraph(let children):
+            MarkdownParagraphView(nodes: children, style: style, size: size, weight: weight)
+
+        case .heading(let level, let children):
+            markdownInlineText(children, size: headingStyle(level))
+                .font(.system(headingStyle(level), design: style.design, weight: .bold))
+                .lineSpacing(2)
+
+        case .codeBlock(let lang, let code):
+            VStack(alignment: .leading, spacing: 4) {
+                if let lang, !lang.isEmpty {
+                    Text(lang)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color.muted)
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    Text(code)
+                        .font(.system(.footnote, design: .monospaced))
+                        .foregroundStyle(Color.ink)
+                        .textSelection(.enabled)
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.canvas, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.rule.opacity(0.8))
+            }
+
+        case .blockquote(let inner):
+            HStack(alignment: .top, spacing: 10) {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(Color.pine.opacity(0.65))
+                    .frame(width: 3)
+                AnyView(MarkdownBlocksView(blocks: inner, style: style, size: size, weight: weight))
+            }
+            .padding(.vertical, 2)
+
+        case .bulletList(let items):
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("•")
+                            .font(.system(size, design: style.design, weight: .bold))
+                            .foregroundStyle(Color.pine)
+                        markdownInlineText(item, size: size)
+                            .font(.system(size, design: style.design, weight: weight))
+                            .lineSpacing(2)
+                    }
+                }
+            }
+
+        case .orderedList(let start, let items):
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(items.enumerated()), id: \.offset) { offset, item in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("\(start + offset).")
+                            .font(.system(size, design: .rounded, weight: .semibold))
+                            .foregroundStyle(Color.pine)
+                        markdownInlineText(item, size: size)
+                            .font(.system(size, design: style.design, weight: weight))
+                            .lineSpacing(2)
+                    }
+                }
+            }
+
+        case .table(let headers, let rows):
+            ScrollView(.horizontal, showsIndicators: false) {
+                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
+                    GridRow {
+                        ForEach(Array(headers.enumerated()), id: \.offset) { _, cell in
+                            markdownInlineText(cell, size: size)
+                                .font(.system(size, design: style.design, weight: .bold))
+                        }
+                    }
+                    Divider()
+                        .gridCellUnsizedAxes(.horizontal)
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                        GridRow {
+                            ForEach(0..<headers.count, id: \.self) { column in
+                                if column < row.count {
+                                    markdownInlineText(row[column], size: size)
+                                        .font(.system(size, design: style.design, weight: weight))
+                                } else {
+                                    Text("")
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(10)
+            }
+            .background(Color.canvas, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.rule.opacity(0.8))
+            }
+
+        case .horizontalRule:
+            Rectangle()
+                .fill(Color.rule)
+                .frame(height: 1)
+                .padding(.vertical, 4)
+        }
     }
 }
 
