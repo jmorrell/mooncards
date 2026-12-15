@@ -6,16 +6,30 @@ import {
   computeTagSummaries,
   fsrsOutcomes,
   fsrsRate,
+  parseMarkdown,
   parseRating,
   practiceAdvanceSession,
   practiceBuildSession,
   practiceReadyCount,
   practiceSelect,
+  sanitizeUrl,
   searchFilterCards,
   starterDeck,
+  storeApiEndpoint,
+  storeBuildCreateCard,
+  storeBuildDeleteCards,
+  storeBuildRateCard,
+  storeBuildUpdateCard,
+  storeCheckAccountSwitch,
+  storeCheckChatPrecondition,
+  storeCheckServerSwitch,
+  storeMapHttpError,
+  storeSyncFinish,
+  storeSyncRequest,
   syncReconcile,
   syncReplayPending,
   validateServerUrl,
+  type CardDraft,
   type CardRecord,
   type PendingMutation,
   type PendingReview,
@@ -532,7 +546,7 @@ describe('MoonBit core: starter deck, URLs, MCP config, and chat helpers', () =>
 describe('MoonBit client bridge: direct JS marshaling', () => {
   const bridge = clientBridge as unknown as Record<string, (...args: any[]) => any>;
 
-  it('exports all 25 client bridge functions directly', () => {
+  it('exports all 38 client bridge functions directly', () => {
     const expected = [
       'mc_normalize_tags',
       'mc_normalize_tags_csv',
@@ -559,6 +573,19 @@ describe('MoonBit client bridge: direct JS marshaling', () => {
       'mc_validate_server_url',
       'mc_build_mcp_config',
       'mc_format_clipboard_card',
+      'mc_parse_markdown',
+      'mc_sanitize_url',
+      'mc_store_build_create_card',
+      'mc_store_build_update_card',
+      'mc_store_build_delete_cards',
+      'mc_store_build_rate_card',
+      'mc_store_sync_request',
+      'mc_store_sync_finish',
+      'mc_store_check_server_switch',
+      'mc_store_check_account_switch',
+      'mc_store_check_chat_precondition',
+      'mc_store_api_endpoint',
+      'mc_store_map_http_error',
     ];
     for (const name of expected) {
       expect(typeof bridge[name]).toBe('function');
@@ -675,5 +702,501 @@ describe('MoonBit client bridge: direct JS marshaling', () => {
       '"url" : "https://cards.example.org/mcp"',
     );
     expect(bridge.mc_format_clipboard_card(cards[0])).toContain('Card ID: a');
+  });
+
+  it('marshals markdown operations directly', () => {
+    const doc = bridge.mc_parse_markdown('# Title\n\n**bold** hi');
+    expect(doc).toEqual({
+      blocks: [
+        { type: 'heading', level: 1, children: [{ type: 'text', text: 'Title' }] },
+        {
+          type: 'paragraph',
+          children: [
+            { type: 'strong', children: [{ type: 'text', text: 'bold' }] },
+            { type: 'text', text: ' hi' },
+          ],
+        },
+      ],
+    });
+    expect(bridge.mc_sanitize_url(' https://ok.test ')).toBe('https://ok.test');
+    expect(bridge.mc_sanitize_url('javascript:alert(1)')).toBeNull();
+  });
+
+  it('marshals client store operations directly', () => {
+    const draft: CardDraft = {
+      uuid: 'u1',
+      front: ' Hola ',
+      back: ' Hi ',
+      tags: ['#Spanish'],
+      context: ' note ',
+      flagged: false,
+    };
+    const created = bridge.mc_store_build_create_card(
+      draft,
+      'm1',
+      '2026-12-08T12:00:00.000Z',
+    );
+    expect(created.ok).toBe(true);
+    expect(created.card).toMatchObject({
+      uuid: 'u1',
+      front: 'Hola',
+      back: 'Hi',
+      tags: ['spanish'],
+      context: 'note',
+    });
+    expect(created.mutation).toMatchObject({
+      id: 'm1',
+      type: 'create',
+      card_uuid: 'u1',
+    });
+
+    const noop = bridge.mc_store_build_update_card(
+      created.card,
+      draft,
+      'm2',
+      '2026-12-08T13:00:00.000Z',
+    );
+    expect(noop).toEqual({ ok: true, changed: false });
+
+    const changed = bridge.mc_store_build_update_card(
+      created.card,
+      { ...draft, front: 'Hola!' },
+      'm3',
+      '2026-12-08T13:00:00.000Z',
+    );
+    expect(changed).toMatchObject({
+      ok: true,
+      changed: true,
+      card: { front: 'Hola!' },
+      mutation: { id: 'm3', type: 'update', front: 'Hola!' },
+    });
+
+    const deleted = bridge.mc_store_build_delete_cards(
+      [created.card],
+      ['u1'],
+      ['m4'],
+      '2026-12-08T14:00:00.000Z',
+    );
+    expect(deleted.cards).toEqual([]);
+    expect(deleted.mutations).toHaveLength(1);
+
+    const rated = bridge.mc_store_build_rate_card(
+      created.card,
+      'Good',
+      'choice',
+      'r1',
+      1_766_000_000_000,
+    );
+    expect(rated.card.times_reviewed).toBe(1);
+    expect(rated.review).toMatchObject({
+      client_review_id: 'r1',
+      rating: 'Good',
+      mode: 'choice',
+    });
+
+    expect(bridge.mc_store_check_chat_precondition(true, true, 0, null)).toEqual({
+      status: 'proceed',
+    });
+    expect(bridge.mc_store_api_endpoint('chat', '')).toMatchObject({
+      http_method: 'POST',
+      path: 'chat',
+      timeout_sec: 120,
+    });
+    expect(bridge.mc_store_map_http_error('sync', 401, null)).toEqual({
+      kind: 'unauthorized',
+      message: 'Your session expired. Sign in to sync your changes.',
+    });
+  });
+});
+
+describe('MoonBit core: markdown parsing and URL sanitization', () => {
+  it('parses block and inline markdown into the safe AST', () => {
+    const doc = parseMarkdown(
+      '# Title\n\nHello **world** *em* ~~old~~ `code` [link](https://example.com) ![img](/pic.png)\n\n> quote\n\n- one\n- two\n\n3. third\n4. fourth\n\n---\n\n```ts\nlet x = 1\n```\n\n| A | B |\n| --- | --- |\n| **x** | `y` |',
+    );
+    expect(doc.blocks).toEqual([
+      { type: 'heading', level: 1, children: [{ type: 'text', text: 'Title' }] },
+      {
+        type: 'paragraph',
+        children: [
+          { type: 'text', text: 'Hello ' },
+          { type: 'strong', children: [{ type: 'text', text: 'world' }] },
+          { type: 'text', text: ' ' },
+          { type: 'em', children: [{ type: 'text', text: 'em' }] },
+          { type: 'text', text: ' ' },
+          { type: 'strike', children: [{ type: 'text', text: 'old' }] },
+          { type: 'text', text: ' ' },
+          { type: 'code', code: 'code' },
+          { type: 'text', text: ' ' },
+          {
+            type: 'link',
+            url: 'https://example.com',
+            children: [{ type: 'text', text: 'link' }],
+          },
+          { type: 'text', text: ' ' },
+          { type: 'image', alt: 'img', url: '/pic.png' },
+        ],
+      },
+      { type: 'blockquote', blocks: [{ type: 'paragraph', children: [{ type: 'text', text: 'quote' }] }] },
+      {
+        type: 'bullet_list',
+        items: [[{ type: 'text', text: 'one' }], [{ type: 'text', text: 'two' }]],
+      },
+      {
+        type: 'ordered_list',
+        start: 3,
+        items: [[{ type: 'text', text: 'third' }], [{ type: 'text', text: 'fourth' }]],
+      },
+      { type: 'hr' },
+      { type: 'code_block', lang: 'ts', code: 'let x = 1' },
+      {
+        type: 'table',
+        headers: [[{ type: 'text', text: 'A' }], [{ type: 'text', text: 'B' }]],
+        rows: [
+          [[{ type: 'strong', children: [{ type: 'text', text: 'x' }] }], [{ type: 'code', code: 'y' }]],
+        ],
+      },
+    ]);
+
+    expect(parseMarkdown('line one\nline two').blocks).toEqual([
+      {
+        type: 'paragraph',
+        children: [
+          { type: 'text', text: 'line one' },
+          { type: 'line_break' },
+          { type: 'text', text: 'line two' },
+        ],
+      },
+    ]);
+    expect(parseMarkdown('```\nplain\n```').blocks).toEqual([
+      { type: 'code_block', lang: null, code: 'plain' },
+    ]);
+    expect(parseMarkdown('[bad](javascript:alert(1))').blocks).toEqual([
+      { type: 'paragraph', children: [{ type: 'text', text: 'bad' }] },
+    ]);
+    expect(parseMarkdown('<script>alert(1)</script>').blocks).toEqual([
+      {
+        type: 'paragraph',
+        children: [{ type: 'text', text: '<script>alert(1)</script>' }],
+      },
+    ]);
+  });
+
+  it('sanitizes URLs with an allowlist and rejects unsafe schemes', () => {
+    expect(sanitizeUrl('https://example.com/a')).toBe('https://example.com/a');
+    expect(sanitizeUrl('HTTP://example.com')).toBe('HTTP://example.com');
+    expect(sanitizeUrl('mailto:a@b.com')).toBe('mailto:a@b.com');
+    expect(sanitizeUrl('  /relative/path \t')).toBe('/relative/path');
+    expect(sanitizeUrl('\t https://ok.test \n')).toBe('https://ok.test');
+    expect(sanitizeUrl('javascript:alert(1)')).toBeNull();
+    expect(sanitizeUrl('  JaVaScRiPt:foo')).toBeNull();
+    expect(sanitizeUrl('data:text/html,hi')).toBeNull();
+    expect(sanitizeUrl('vbscript:msgbox(1)')).toBeNull();
+    expect(sanitizeUrl('//evil.example/x')).toBeNull();
+    expect(sanitizeUrl('ftp://example.com')).toBeNull();
+    expect(sanitizeUrl('   ')).toBeNull();
+    expect(sanitizeUrl('https://')).toBeNull();
+  });
+});
+
+describe('MoonBit core: client store operations', () => {
+  const baseDraft = (overrides: Partial<CardDraft> = {}): CardDraft => ({
+    uuid: 'card-1',
+    front: '  ¿Qué onda?  ',
+    back: '  What is up?  ',
+    tags: ['#Spanish', 'slang', 'spanish'],
+    context: '  Casual greeting  ',
+    flagged: true,
+    ...overrides,
+  });
+
+  it('builds create mutations and validates drafts', () => {
+    const result = storeBuildCreateCard(
+      baseDraft(),
+      'm-create',
+      '2026-12-08T12:00:00.000Z',
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.card).toMatchObject({
+      uuid: 'card-1',
+      front: '¿Qué onda?',
+      back: 'What is up?',
+      tags: ['slang', 'spanish'],
+      context: 'Casual greeting',
+      flagged: true,
+      created_at: '2026-12-08T12:00:00.000Z',
+    });
+    expect(result.mutation).toEqual({
+      id: 'm-create',
+      type: 'create',
+      card_uuid: 'card-1',
+      front: '¿Qué onda?',
+      back: 'What is up?',
+      tags: ['slang', 'spanish'],
+      context: 'Casual greeting',
+      flagged: true,
+      timestamp: '2026-12-08T12:00:00.000Z',
+    });
+
+    const noContext = storeBuildCreateCard(
+      baseDraft({ uuid: 'card-2', tags: [], context: null }),
+      'm-create-2',
+      '2026-12-08T12:00:00.000Z',
+    );
+    expect(noContext.ok).toBe(true);
+    if (noContext.ok) {
+      expect(noContext.card.context).toBeNull();
+      expect(noContext.mutation).not.toHaveProperty('context');
+    }
+
+    const blank = storeBuildCreateCard(
+      baseDraft({ front: '   ' }),
+      'm',
+      '2026-12-08T12:00:00.000Z',
+    );
+    expect(blank).toEqual({
+      ok: false,
+      error: 'Both front and back are required.',
+    });
+  });
+
+  it('builds update patches and detects no-op updates', () => {
+    const created = storeBuildCreateCard(
+      baseDraft(),
+      'm1',
+      '2026-12-08T12:00:00.000Z',
+    );
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const previous = created.card;
+    const unchanged = storeBuildUpdateCard(
+      previous,
+      baseDraft({ front: '¿Qué onda?', back: 'What is up?', context: 'Casual greeting' }),
+      'm2',
+      '2026-12-09T00:00:00.000Z',
+    );
+    expect(unchanged).toEqual({ ok: true, changed: false });
+
+    const changed = storeBuildUpdateCard(
+      previous,
+      baseDraft({
+        uuid: 'ignored',
+        front: '¿Qué onda?',
+        back: 'What is up?',
+        context: '  ',
+        flagged: false,
+      }),
+      'm3',
+      '2026-12-09T00:00:00.000Z',
+    );
+    expect(changed.ok).toBe(true);
+    if (!changed.ok) return;
+    expect(changed.changed).toBe(true);
+    expect(changed.card).toMatchObject({
+      uuid: 'card-1',
+      back: 'What is up?',
+      context: null,
+      flagged: false,
+      updated_at: '2026-12-09T00:00:00.000Z',
+    });
+    expect(changed.mutation).toEqual({
+      id: 'm3',
+      type: 'update',
+      card_uuid: 'card-1',
+      context: null,
+      flagged: false,
+      timestamp: '2026-12-09T00:00:00.000Z',
+    });
+    expect(storeBuildUpdateCard(previous, baseDraft({ front: ' ' }), 'm', 't')).toEqual({
+      ok: false,
+      error: 'Both front and back are required.',
+    });
+  });
+
+  it('filters deleted cards and emits one delete mutation per matching uuid', () => {
+    const created = storeBuildCreateCard(baseDraft(), 'm1', '2026-12-08T12:00:00.000Z');
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const a = created.card;
+    const b = { ...a, uuid: 'card-2' };
+    const c = { ...a, uuid: 'card-3' };
+    const result = storeBuildDeleteCards(
+      [a, b, c],
+      ['card-2', 'missing', 'card-1', 'card-2'],
+      ['m2', 'missing-id', 'm1', 'dup'],
+      '2026-12-09T00:00:00.000Z',
+    );
+    expect(result.cards.map((entry) => entry.uuid)).toEqual(['card-3']);
+    expect(result.mutations).toEqual([
+      {
+        id: 'm2',
+        type: 'delete',
+        card_uuid: 'card-2',
+        timestamp: '2026-12-09T00:00:00.000Z',
+      },
+      {
+        id: 'm1',
+        type: 'delete',
+        card_uuid: 'card-1',
+        timestamp: '2026-12-09T00:00:00.000Z',
+      },
+    ]);
+  });
+
+  it('rates a card with FSRS and builds a pending review', () => {
+    const created = storeBuildCreateCard(baseDraft(), 'm1', '2026-12-08T12:00:00.000Z');
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const nowMs = Date.parse('2026-12-08T12:34:56.789Z');
+    const result = storeBuildRateCard(created.card, 'Good', 'choice', 'review-1', nowMs);
+    expect(result.card).toMatchObject({
+      uuid: 'card-1',
+      times_reviewed: 1,
+      last_rating: 'Good',
+      last_reviewed: '2026-12-08T12:34:56.789Z',
+    });
+    expect(result.review).toEqual({
+      client_review_id: 'review-1',
+      card_uuid: 'card-1',
+      rating: 'Good',
+      mode: 'choice',
+      reviewed_at: '2026-12-08T12:34:56.789Z',
+    });
+  });
+
+  it('coordinates single-flight sync requests and finish decisions', () => {
+    const idle = { in_flight: false, sync_again: false, fresh_requested: false };
+    const started = storeSyncRequest(idle, false);
+    expect(started).toEqual({
+      action: 'start_now',
+      state: { in_flight: true, sync_again: false, fresh_requested: false },
+    });
+    const done = storeSyncFinish(started.state, true, 0);
+    expect(done).toEqual({
+      action: 'done',
+      state: idle,
+    });
+    const waiting = storeSyncRequest(started.state, true);
+    expect(waiting).toEqual({
+      action: 'wait_in_flight',
+      state: { in_flight: true, sync_again: true, fresh_requested: true },
+    });
+    expect(storeSyncFinish(waiting.state, true, 0)).toEqual({
+      action: 'run_again',
+      state: { in_flight: true, sync_again: false, fresh_requested: false },
+    });
+    expect(storeSyncFinish(started.state, true, 3)).toEqual({
+      action: 'run_again',
+      state: { in_flight: true, sync_again: false, fresh_requested: false },
+    });
+    expect(storeSyncFinish(started.state, false, 3)).toEqual({
+      action: 'done',
+      state: idle,
+    });
+  });
+
+  it('guards server and account switches and chat preconditions', () => {
+    expect(
+      storeCheckServerSwitch('https://old.example', 'https://new.example/', 0),
+    ).toEqual({ ok: true, url: 'https://new.example' });
+    expect(
+      storeCheckServerSwitch('https://old.example/', 'https://old.example', 5),
+    ).toEqual({ ok: true, url: 'https://old.example' });
+    expect(
+      storeCheckServerSwitch('https://old.example', 'https://new.example', 2),
+    ).toEqual({
+      ok: false,
+      error: 'Sign in to your previous server to sync queued changes before switching servers.',
+    });
+    expect(
+      storeCheckServerSwitch('https://old.example', 'http://evil.example', 0),
+    ).toEqual({
+      ok: false,
+      error: 'Enter an HTTPS server URL, or a local development URL.',
+    });
+
+    expect(storeCheckAccountSwitch(null, 'alice', 10)).toEqual({
+      ok: true,
+      clear_cache: false,
+    });
+    expect(storeCheckAccountSwitch('alice', 'alice', 10)).toEqual({
+      ok: true,
+      clear_cache: false,
+    });
+    expect(storeCheckAccountSwitch('alice', 'bob', 0)).toEqual({
+      ok: true,
+      clear_cache: true,
+    });
+    expect(storeCheckAccountSwitch('alice', 'bob', 1)).toEqual({
+      ok: false,
+      error: 'Sign in as alice to sync pending changes first.',
+    });
+
+    expect(storeCheckChatPrecondition(true, true, 0, null)).toEqual({ status: 'proceed' });
+    expect(storeCheckChatPrecondition(true, true, 0, 'ignored')).toEqual({
+      status: 'proceed',
+    });
+    expect(storeCheckChatPrecondition(false, true, 0, null)).toEqual({
+      status: 'blocked_offline',
+    });
+    expect(storeCheckChatPrecondition(true, false, 0, null)).toEqual({
+      status: 'blocked_error',
+      error: 'Your session expired. Sign in to sync your changes.',
+    });
+    expect(storeCheckChatPrecondition(true, true, 2, null)).toEqual({
+      status: 'needs_sync',
+    });
+    expect(storeCheckChatPrecondition(true, true, 2, 'Server rejected sync')).toEqual({
+      status: 'blocked_error',
+      error: 'Server rejected sync',
+    });
+  });
+
+  it('returns API endpoint specs and maps HTTP errors', () => {
+    expect(storeApiEndpoint('auth_status')).toEqual({
+      http_method: 'GET',
+      path: 'auth/status',
+      timeout_sec: 30,
+      expect_auth: false,
+    });
+    expect(storeApiEndpoint('keys_revoke', '42')).toEqual({
+      http_method: 'DELETE',
+      path: 'keys/42',
+      timeout_sec: 30,
+      expect_auth: true,
+    });
+    expect(storeApiEndpoint('chat')).toEqual({
+      http_method: 'POST',
+      path: 'chat',
+      timeout_sec: 120,
+      expect_auth: true,
+    });
+    expect(storeApiEndpoint('missing')).toBeNull();
+
+    expect(storeMapHttpError('sync', 401, 'Unauthorized')).toEqual({
+      kind: 'unauthorized',
+      message: 'Your session expired. Sign in to sync your changes.',
+    });
+    expect(storeMapHttpError('auth/login', 401, 'Invalid username or password.')).toEqual({
+      kind: 'server_error',
+      status: 401,
+      message: 'Invalid username or password.',
+    });
+    expect(storeMapHttpError('auth/login', 401, null)).toEqual({
+      kind: 'server_error',
+      status: 401,
+      message: 'HTTP 401',
+    });
+    expect(storeMapHttpError('chat', 404, null)).toEqual({
+      kind: 'server_error',
+      status: 404,
+      message: 'This server doesn’t offer card chat yet.',
+    });
+    expect(storeMapHttpError('chat', 404, 'Custom missing')).toEqual({
+      kind: 'server_error',
+      status: 404,
+      message: 'Custom missing',
+    });
   });
 });

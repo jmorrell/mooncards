@@ -30,6 +30,8 @@ pub fn mc_normalize_tags(JsVal) -> JsVal
 
 pub fn mc_normalize_tags_csv(String) -> JsVal
 
+pub fn mc_parse_markdown(String) -> JsVal
+
 pub fn mc_parse_rating(String) -> JsVal
 
 pub fn mc_practice_advance_session(JsVal, String) -> JsVal
@@ -40,9 +42,33 @@ pub fn mc_practice_ready_count(JsVal, JsVal, Double) -> Int32
 
 pub fn mc_practice_select(JsVal, JsVal, Double, Bool, Double) -> JsVal
 
+pub fn mc_sanitize_url(String) -> JsVal
+
 pub fn mc_search_filter_cards(JsVal, String, Double) -> JsVal
 
 pub fn mc_starter_deck() -> JsVal
+
+pub fn mc_store_api_endpoint(String, JsVal) -> JsVal
+
+pub fn mc_store_build_create_card(JsVal, String, String) -> JsVal
+
+pub fn mc_store_build_delete_cards(JsVal, JsVal, JsVal, String) -> JsVal
+
+pub fn mc_store_build_rate_card(JsVal, String, String, String, Double) -> JsVal
+
+pub fn mc_store_build_update_card(JsVal, JsVal, String, String) -> JsVal
+
+pub fn mc_store_check_account_switch(JsVal, String, Int32) -> JsVal
+
+pub fn mc_store_check_chat_precondition(Bool, Bool, Int32, JsVal) -> JsVal
+
+pub fn mc_store_check_server_switch(String, String, Int32) -> JsVal
+
+pub fn mc_store_map_http_error(String, Int32, JsVal) -> JsVal
+
+pub fn mc_store_sync_finish(JsVal, Bool, Int32) -> JsVal
+
+pub fn mc_store_sync_request(JsVal, Bool) -> JsVal
 
 pub fn mc_sync_apply_mutation(JsVal, JsVal) -> JsVal
 

@@ -25,6 +25,19 @@ import {
   mc_validate_server_url,
   mc_build_mcp_config,
   mc_format_clipboard_card,
+  mc_parse_markdown,
+  mc_sanitize_url,
+  mc_store_build_create_card,
+  mc_store_build_update_card,
+  mc_store_build_delete_cards,
+  mc_store_build_rate_card,
+  mc_store_sync_request,
+  mc_store_sync_finish,
+  mc_store_check_server_switch,
+  mc_store_check_account_switch,
+  mc_store_check_chat_precondition,
+  mc_store_api_endpoint,
+  mc_store_map_http_error,
 } from './mooncards_client_core.mjs';
 
 // ---------------------------------------------------------------------------
@@ -333,6 +346,127 @@ export interface UserProfileInfo {
 }
 
 // ---------------------------------------------------------------------------
+// Markdown AST
+// ---------------------------------------------------------------------------
+
+export type MarkdownInline =
+  | { type: 'text'; text: string }
+  | { type: 'strong'; children: MarkdownInline[] }
+  | { type: 'em'; children: MarkdownInline[] }
+  | { type: 'strike'; children: MarkdownInline[] }
+  | { type: 'code'; code: string }
+  | { type: 'link'; url: string; children: MarkdownInline[] }
+  | { type: 'image'; alt: string; url: string }
+  | { type: 'line_break' };
+
+export type MarkdownBlock =
+  | { type: 'paragraph'; children: MarkdownInline[] }
+  | { type: 'heading'; level: number; children: MarkdownInline[] }
+  | { type: 'code_block'; lang: string | null; code: string }
+  | { type: 'blockquote'; blocks: MarkdownBlock[] }
+  | { type: 'bullet_list'; items: MarkdownInline[][] }
+  | { type: 'ordered_list'; start: number; items: MarkdownInline[][] }
+  | {
+      type: 'table';
+      headers: MarkdownInline[][];
+      rows: MarkdownInline[][][];
+    }
+  | { type: 'hr' };
+
+export interface MarkdownDoc {
+  blocks: MarkdownBlock[];
+}
+
+// ---------------------------------------------------------------------------
+// Client store / HTTP contract
+// ---------------------------------------------------------------------------
+
+export interface CardDraft {
+  uuid: string;
+  front: string;
+  back: string;
+  tags: string[];
+  context: string | null;
+  flagged: boolean;
+}
+
+export interface SyncCoordinatorState {
+  in_flight: boolean;
+  sync_again: boolean;
+  fresh_requested: boolean;
+}
+
+export interface SyncStartDecision {
+  action: 'start_now' | 'wait_in_flight';
+  state: SyncCoordinatorState;
+}
+
+export interface SyncFinishDecision {
+  action: 'done' | 'run_again';
+  state: SyncCoordinatorState;
+}
+
+export type ChatGuardStatus =
+  | 'proceed'
+  | 'needs_sync'
+  | 'blocked_offline'
+  | 'blocked_error';
+
+export interface ChatGuardResult {
+  status: ChatGuardStatus;
+  error?: string;
+}
+
+export interface HttpEndpointSpec {
+  http_method: string;
+  path: string;
+  timeout_sec: number;
+  expect_auth: boolean;
+}
+
+export type MappedApiErrorKind =
+  | 'unauthorized'
+  | 'server_error'
+  | 'invalid_response';
+
+export interface MappedApiError {
+  kind: MappedApiErrorKind;
+  status?: number;
+  message: string;
+}
+
+export type CreateCardResult =
+  | { ok: true; card: CardRecord; mutation: PendingMutation }
+  | { ok: false; error: string };
+
+export type UpdateCardResult =
+  | {
+      ok: true;
+      changed: boolean;
+      card?: CardRecord;
+      mutation?: PendingMutation;
+    }
+  | { ok: false; error: string };
+
+export interface DeleteCardsResult {
+  cards: CardRecord[];
+  mutations: PendingMutation[];
+}
+
+export interface RateCardResult {
+  card: CardRecord;
+  review: PendingReview;
+}
+
+export type ServerSwitchResult =
+  | { ok: true; url: string }
+  | { ok: false; error: string };
+
+export type AccountSwitchResult =
+  | { ok: true; clear_cache: boolean }
+  | { ok: false; error: string };
+
+// ---------------------------------------------------------------------------
 // Argument normalization / generic helpers
 // ---------------------------------------------------------------------------
 
@@ -519,6 +653,122 @@ function runClientOp(
       return format_clipboard_card({
         card: params.card as unknown as CardRecord,
       });
+    case 'parse_markdown':
+      if (typeof params.input !== 'string') {
+        throw new Error('Missing or invalid input.');
+      }
+      return parseMarkdown(params.input);
+    case 'sanitize_url':
+      return sanitizeUrl(typeof params.raw === 'string' ? params.raw : '');
+    case 'store_build_create_card': {
+      const result = storeBuildCreateCard(
+        (isRecord(params.draft) ? params.draft : {}) as unknown as CardDraft,
+        typeof params.mutation_id === 'string' ? params.mutation_id : '',
+        typeof params.now_iso === 'string' ? params.now_iso : '',
+      );
+      if (!result.ok) throw new Error(result.error);
+      return { card: result.card, mutation: result.mutation };
+    }
+    case 'store_build_update_card': {
+      if (!isRecord(params.previous)) {
+        throw new Error('Missing or invalid previous.');
+      }
+      if (!isRecord(params.draft)) {
+        throw new Error('Missing or invalid draft.');
+      }
+      const result = storeBuildUpdateCard(
+        params.previous as unknown as CardRecord,
+        params.draft as unknown as CardDraft,
+        typeof params.mutation_id === 'string' ? params.mutation_id : '',
+        typeof params.now_iso === 'string' ? params.now_iso : '',
+      );
+      if (!result.ok) throw new Error(result.error);
+      if (!result.changed) {
+        return { changed: false, card: null, mutation: null };
+      }
+      return {
+        changed: true,
+        card: result.card,
+        mutation: result.mutation,
+      };
+    }
+    case 'store_build_delete_cards':
+      return storeBuildDeleteCards(
+        (Array.isArray(params.cards) ? params.cards : []) as CardRecord[],
+        (Array.isArray(params.uuids) ? params.uuids : []) as string[],
+        (Array.isArray(params.mutation_ids)
+          ? params.mutation_ids
+          : []) as string[],
+        typeof params.now_iso === 'string' ? params.now_iso : '',
+      );
+    case 'store_build_rate_card':
+      if (!isRecord(params.card)) throw new Error('Missing or invalid card.');
+      return storeBuildRateCard(
+        params.card as unknown as CardRecord,
+        typeof params.rating === 'string' ? (params.rating as RatingName) : 'Again',
+        typeof params.mode === 'string' ? (params.mode as ReviewMode) : 'flashcard',
+        typeof params.review_id === 'string' ? params.review_id : '',
+        Number(params.now_ms ?? 0),
+      );
+    case 'store_sync_request':
+      return storeSyncRequest(
+        (isRecord(params.coord)
+          ? params.coord
+          : {}) as unknown as SyncCoordinatorState,
+        Boolean(params.fresh),
+      );
+    case 'store_sync_finish':
+      return storeSyncFinish(
+        (isRecord(params.coord)
+          ? params.coord
+          : {}) as unknown as SyncCoordinatorState,
+        Boolean(params.online),
+        Number(params.pending_count ?? 0),
+      );
+    case 'store_check_server_switch': {
+      const result = storeCheckServerSwitch(
+        typeof params.current_server === 'string' ? params.current_server : '',
+        typeof params.target_server_raw === 'string'
+          ? params.target_server_raw
+          : '',
+        Number(params.pending_count ?? 0),
+      );
+      if (!result.ok) throw new Error(result.error);
+      return result.url;
+    }
+    case 'store_check_account_switch': {
+      const result = storeCheckAccountSwitch(
+        typeof params.current_username === 'string'
+          ? params.current_username
+          : null,
+        typeof params.incoming_username === 'string'
+          ? params.incoming_username
+          : '',
+        Number(params.pending_count ?? 0),
+      );
+      if (!result.ok) throw new Error(result.error);
+      return { clear_cache: result.clear_cache };
+    }
+    case 'store_check_chat_precondition':
+      return storeCheckChatPrecondition(
+        Boolean(params.online),
+        Boolean(params.signed_in),
+        Number(params.pending_count ?? 0),
+        typeof params.last_sync_error === 'string'
+          ? params.last_sync_error
+          : null,
+      );
+    case 'store_api_endpoint':
+      return storeApiEndpoint(
+        typeof params.name === 'string' ? params.name : '',
+        typeof params.param === 'string' ? params.param : '',
+      );
+    case 'store_map_http_error':
+      return storeMapHttpError(
+        typeof params.path === 'string' ? params.path : '',
+        Number(params.status ?? 0),
+        typeof params.error_field === 'string' ? params.error_field : null,
+      );
     default:
       throw new Error('Unknown op: ' + op);
   }
@@ -947,6 +1197,150 @@ export function format_clipboard_card(
 ): string {
   const p = resolveParams(['card'], args);
   return mc_format_clipboard_card(p.card) as string;
+}
+
+// ---------------------------------------------------------------------------
+// Markdown and client store wrappers
+// ---------------------------------------------------------------------------
+
+export function parseMarkdown(input: string): MarkdownDoc {
+  return mc_parse_markdown(input) as MarkdownDoc;
+}
+
+export function sanitizeUrl(raw: string): string | null {
+  return mc_sanitize_url(raw) as string | null;
+}
+
+export function storeBuildCreateCard(
+  draft: CardDraft,
+  mutationId: string,
+  nowIso: string,
+): CreateCardResult {
+  return mc_store_build_create_card(
+    draft,
+    mutationId,
+    nowIso,
+  ) as CreateCardResult;
+}
+
+export function storeBuildUpdateCard(
+  previous: CardRecord,
+  draft: CardDraft,
+  mutationId: string,
+  nowIso: string,
+): UpdateCardResult {
+  return mc_store_build_update_card(
+    previous,
+    draft,
+    mutationId,
+    nowIso,
+  ) as UpdateCardResult;
+}
+
+export function storeBuildDeleteCards(
+  cards: CardRecord[],
+  uuids: string[],
+  mutationIds: string[],
+  nowIso: string,
+): DeleteCardsResult {
+  return mc_store_build_delete_cards(
+    cards,
+    uuids,
+    mutationIds,
+    nowIso,
+  ) as DeleteCardsResult;
+}
+
+export function storeBuildRateCard(
+  card: CardRecord,
+  rating: RatingName,
+  mode: ReviewMode,
+  reviewId: string,
+  nowMs: number,
+): RateCardResult {
+  return mc_store_build_rate_card(
+    card,
+    rating,
+    mode,
+    reviewId,
+    nowMs,
+  ) as RateCardResult;
+}
+
+export function storeSyncRequest(
+  coord: SyncCoordinatorState,
+  fresh: boolean,
+): SyncStartDecision {
+  return mc_store_sync_request(coord, fresh) as SyncStartDecision;
+}
+
+export function storeSyncFinish(
+  coord: SyncCoordinatorState,
+  online: boolean,
+  pendingCount: number,
+): SyncFinishDecision {
+  return mc_store_sync_finish(
+    coord,
+    online,
+    pendingCount,
+  ) as SyncFinishDecision;
+}
+
+export function storeCheckServerSwitch(
+  currentServer: string,
+  targetServerRaw: string,
+  pendingCount: number,
+): ServerSwitchResult {
+  return mc_store_check_server_switch(
+    currentServer,
+    targetServerRaw,
+    pendingCount,
+  ) as ServerSwitchResult;
+}
+
+export function storeCheckAccountSwitch(
+  currentUsername: string | null,
+  incomingUsername: string,
+  pendingCount: number,
+): AccountSwitchResult {
+  return mc_store_check_account_switch(
+    currentUsername,
+    incomingUsername,
+    pendingCount,
+  ) as AccountSwitchResult;
+}
+
+export function storeCheckChatPrecondition(
+  online: boolean,
+  signedIn: boolean,
+  pendingCount: number,
+  lastSyncError: string | null,
+): ChatGuardResult {
+  return mc_store_check_chat_precondition(
+    online,
+    signedIn,
+    pendingCount,
+    lastSyncError,
+  ) as ChatGuardResult;
+}
+
+export function storeApiEndpoint(
+  name: string,
+  param = '',
+): HttpEndpointSpec | null {
+  return mc_store_api_endpoint(name, param) as HttpEndpointSpec | null;
+}
+
+export function storeMapHttpError(
+  path: string,
+  status: number,
+  errorField: string | null,
+): MappedApiError {
+  return mc_store_map_http_error(
+    path,
+    status,
+    errorField,
+  ) as MappedApiError;
 }
 
 // ---------------------------------------------------------------------------

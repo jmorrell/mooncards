@@ -336,6 +336,112 @@ fn chat_request_to_json(req : @types.ChatRequest) -> Json {
 }
 
 ///|
+fn parse_card_draft(
+  obj : Map[String, Json],
+  key : String,
+) -> Result[@client_store.CardDraft, String] {
+  match obj.get(key) {
+    Some(Object(m)) =>
+      Ok({
+        uuid: @types.json_get_string(m, "uuid").unwrap_or(""),
+        front: @types.json_get_string(m, "front").unwrap_or(""),
+        back: @types.json_get_string(m, "back").unwrap_or(""),
+        tags: @types.json_get_string_array(m, "tags").unwrap_or([]),
+        context: @types.json_get_string(m, "context"),
+        flagged: @types.json_get_bool(m, "flagged").unwrap_or(false),
+      })
+    _ => Err("Missing or invalid " + key + ".")
+  }
+}
+
+///|
+fn coord_from_obj(
+  obj : Map[String, Json],
+  key : String,
+) -> @client_store.SyncCoordinator {
+  let m = match obj.get(key) {
+    Some(Object(m)) => m
+    _ => return { in_flight: false, sync_again: false, fresh_requested: false, }
+  }
+  {
+    in_flight: get_bool_default(m, "in_flight", false),
+    sync_again: get_bool_default(m, "sync_again", false),
+    fresh_requested: get_bool_default(m, "fresh_requested", false),
+  }
+}
+
+///|
+fn sync_start_decision_json(decision : @client_store.SyncStartDecision) -> Json {
+  let m : Map[String, Json] = Map([])
+  match decision {
+    @client_store.StartNow(coord) => {
+      m.set("action", Json::string("start_now"))
+      m.set("state", coord.to_wire_json())
+    }
+    @client_store.WaitInFlight(coord) => {
+      m.set("action", Json::string("wait_in_flight"))
+      m.set("state", coord.to_wire_json())
+    }
+  }
+  Json::object(m)
+}
+
+///|
+fn sync_finish_decision_json(
+  decision : @client_store.SyncFinishDecision,
+) -> Json {
+  let m : Map[String, Json] = Map([])
+  match decision {
+    @client_store.Done(coord) => {
+      m.set("action", Json::string("done"))
+      m.set("state", coord.to_wire_json())
+    }
+    @client_store.RunAgain(coord) => {
+      m.set("action", Json::string("run_again"))
+      m.set("state", coord.to_wire_json())
+    }
+  }
+  Json::object(m)
+}
+
+///|
+fn chat_guard_json(result : @client_store.ChatGuardResult) -> Json {
+  let m : Map[String, Json] = Map([])
+  match result {
+    @client_store.Proceed => m.set("status", Json::string("proceed"))
+    @client_store.NeedsSync => m.set("status", Json::string("needs_sync"))
+    @client_store.BlockedOffline =>
+      m.set("status", Json::string("blocked_offline"))
+    @client_store.BlockedError(message) => {
+      m.set("status", Json::string("blocked_error"))
+      m.set("error", Json::string(message))
+    }
+  }
+  Json::object(m)
+}
+
+///|
+fn mapped_api_error_json(error : @client_store.MappedApiError) -> Json {
+  let m : Map[String, Json] = Map([])
+  match error {
+    @client_store.Unauthorized(message) => {
+      m.set("kind", Json::string("unauthorized"))
+      m.set("message", Json::string(message))
+    }
+    @client_store.ServerError(status, message) => {
+      m.set("kind", Json::string("server_error"))
+      m.set("status", Json::number(status.to_double()))
+      m.set("message", Json::string(message))
+    }
+    @client_store.InvalidResponse(message) => {
+      m.set("kind", Json::string("invalid_response"))
+      m.set("message", Json::string(message))
+    }
+  }
+  Json::object(m)
+}
+
+///|
 pub fn dispatch(request_json : String) -> String {
   let parsed = @json.parse(request_json) catch {
     _ => return err_json("Invalid request JSON.")
@@ -886,6 +992,189 @@ pub fn dispatch(request_json : String) -> String {
       m.set("text", Json::string(text))
       m.set("sources", Json::array(source_jsons))
       ok_json(Json::object(m))
+    }
+    "parse_markdown" => {
+      let input = match @types.json_get_string(obj, "input") {
+        Some(v) => v
+        None => return err_json("Missing or invalid input.")
+      }
+      ok_json(@markdown.parse_markdown(input).to_wire_json())
+    }
+    "sanitize_url" => {
+      let raw = @types.json_get_string(obj, "raw").unwrap_or("")
+      match @markdown.sanitize_url(raw) {
+        Some(url) => ok_json(Json::string(url))
+        None => ok_json(Json::null())
+      }
+    }
+    "store_build_create_card" => {
+      let draft = match parse_card_draft(obj, "draft") {
+        Ok(v) => v
+        Err(e) => return err_json(e)
+      }
+      let mutation_id = @types.json_get_string(obj, "mutation_id").unwrap_or("")
+      let now_iso = @types.json_get_string(obj, "now_iso").unwrap_or("")
+      match @client_store.build_create_card_op(draft, mutation_id, now_iso) {
+        Ok((card, mutation)) => {
+          let m : Map[String, Json] = Map([])
+          m.set("card", card.to_wire_json())
+          m.set("mutation", mutation.to_wire_json())
+          ok_json(Json::object(m))
+        }
+        Err(e) => err_json(e)
+      }
+    }
+    "store_build_update_card" => {
+      let previous = match card_from_obj(obj, "previous") {
+        Some(v) => v
+        None => return err_json("Missing or invalid previous.")
+      }
+      let draft = match parse_card_draft(obj, "draft") {
+        Ok(v) => v
+        Err(e) => return err_json(e)
+      }
+      let mutation_id = @types.json_get_string(obj, "mutation_id").unwrap_or("")
+      let now_iso = @types.json_get_string(obj, "now_iso").unwrap_or("")
+      match
+        @client_store.build_update_card_op(
+          previous, draft, mutation_id, now_iso,
+        ) {
+        Ok(Some((card, mutation))) => {
+          let m : Map[String, Json] = Map([])
+          m.set("changed", Json::boolean(true))
+          m.set("card", card.to_wire_json())
+          m.set("mutation", mutation.to_wire_json())
+          ok_json(Json::object(m))
+        }
+        Ok(None) => {
+          let m : Map[String, Json] = Map([])
+          m.set("changed", Json::boolean(false))
+          m.set("card", Json::null())
+          m.set("mutation", Json::null())
+          ok_json(Json::object(m))
+        }
+        Err(e) => err_json(e)
+      }
+    }
+    "store_build_delete_cards" => {
+      let cards = match parse_cards(obj, "cards") {
+        Ok(v) => v
+        Err(e) => return err_json(e)
+      }
+      let uuids = get_string_array_default(obj, "uuids")
+      let mutation_ids = get_string_array_default(obj, "mutation_ids")
+      let now_iso = @types.json_get_string(obj, "now_iso").unwrap_or("")
+      let (remaining, mutations) = @client_store.build_delete_cards_ops(
+        cards, uuids, mutation_ids, now_iso,
+      )
+      let m : Map[String, Json] = Map([])
+      m.set("cards", cards_json(remaining))
+      m.set(
+        "mutations",
+        Json::array(mutations.map(fn(entry) { entry.to_wire_json() })),
+      )
+      ok_json(Json::object(m))
+    }
+    "store_build_rate_card" => {
+      let card = match card_from_obj(obj, "card") {
+        Some(v) => v
+        None => return err_json("Missing or invalid card.")
+      }
+      let rating = match @types.json_get_string(obj, "rating") {
+        Some(s) =>
+          match @types.parse_rating_name(s) {
+            Some(r) => r
+            None => @types.Again
+          }
+        None => @types.Again
+      }
+      let mode = match @types.json_get_string(obj, "mode") {
+        Some(s) => @types.parse_review_mode(s)
+        None => @types.Flashcard
+      }
+      let review_id = @types.json_get_string(obj, "review_id").unwrap_or("")
+      let now_ms = get_int64_default(obj, "now_ms", 0L)
+      let (updated, review) = @client_store.build_rate_card_op(
+        card, rating, mode, review_id, now_ms,
+      )
+      let m : Map[String, Json] = Map([])
+      m.set("card", updated.to_wire_json())
+      m.set("review", review.to_wire_json())
+      ok_json(Json::object(m))
+    }
+    "store_sync_request" => {
+      let coord = coord_from_obj(obj, "coord")
+      let fresh = get_bool_default(obj, "fresh", false)
+      let decision = @client_store.SyncCoordinator::request_sync(coord, fresh)
+      ok_json(sync_start_decision_json(decision))
+    }
+    "store_sync_finish" => {
+      let coord = coord_from_obj(obj, "coord")
+      let online = get_bool_default(obj, "online", false)
+      let pending_count = get_int_default(obj, "pending_count", 0)
+      let decision = @client_store.SyncCoordinator::finish_sync(
+        coord, online, pending_count,
+      )
+      ok_json(sync_finish_decision_json(decision))
+    }
+    "store_check_server_switch" => {
+      let current_server = @types.json_get_string(obj, "current_server").unwrap_or(
+        "",
+      )
+      let target_server_raw = @types.json_get_string(obj, "target_server_raw").unwrap_or(
+        "",
+      )
+      let pending_count = get_int_default(obj, "pending_count", 0)
+      match
+        @client_store.check_server_switch(
+          current_server, target_server_raw, pending_count,
+        ) {
+        Ok(url) => ok_json(Json::string(url))
+        Err(e) => err_json(e)
+      }
+    }
+    "store_check_account_switch" => {
+      let current_username = @types.json_get_string(obj, "current_username")
+      let incoming_username = @types.json_get_string(obj, "incoming_username").unwrap_or(
+        "",
+      )
+      let pending_count = get_int_default(obj, "pending_count", 0)
+      match
+        @client_store.check_account_switch(
+          current_username, incoming_username, pending_count,
+        ) {
+        Ok(clear_cache) => {
+          let m : Map[String, Json] = Map([])
+          m.set("clear_cache", Json::boolean(clear_cache))
+          ok_json(Json::object(m))
+        }
+        Err(e) => err_json(e)
+      }
+    }
+    "store_check_chat_precondition" => {
+      let online = get_bool_default(obj, "online", false)
+      let signed_in = get_bool_default(obj, "signed_in", false)
+      let pending_count = get_int_default(obj, "pending_count", 0)
+      let last_sync_error = @types.json_get_string(obj, "last_sync_error")
+      let result = @client_store.check_chat_precondition(
+        online, signed_in, pending_count, last_sync_error,
+      )
+      ok_json(chat_guard_json(result))
+    }
+    "store_api_endpoint" => {
+      let name = @types.json_get_string(obj, "name").unwrap_or("")
+      let param = @types.json_get_string(obj, "param").unwrap_or("")
+      match @client_store.api_endpoint(name, param~) {
+        Some(spec) => ok_json(spec.to_wire_json())
+        None => ok_json(Json::null())
+      }
+    }
+    "store_map_http_error" => {
+      let path = @types.json_get_string(obj, "path").unwrap_or("")
+      let status = get_int_default(obj, "status", 0)
+      let error_field = @types.json_get_string(obj, "error_field")
+      let mapped = @client_store.map_http_error(path, status, error_field)
+      ok_json(mapped_api_error_json(mapped))
     }
     _ => err_json("Unknown op: " + op)
   }
