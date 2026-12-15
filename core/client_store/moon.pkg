@@ -1,0 +1,9 @@
+import {
+  "jmorrell/mooncards_core/types",
+  "jmorrell/mooncards_core/fsrs",
+  "jmorrell/mooncards_core/sync",
+}
+
+import {
+  "moonbitlang/core/json",
+} for "wbtest"
