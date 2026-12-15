@@ -27,11 +27,12 @@
   interface Props {
     card: CardRecord;
     online: boolean;
+    ensureChatReady?: () => Promise<string | null>;
     onClose: () => void;
     onMutated: () => Promise<void>;
   }
 
-  let { card, online, onClose, onMutated }: Props = $props();
+  let { card, online, ensureChatReady, onClose, onMutated }: Props = $props();
 
   interface RawChatResponse {
     reply?: string;
@@ -191,6 +192,14 @@
   async function ask(value: string): Promise<void> {
     const content = value.trim();
     if (!online || pending || deleted || !content) return;
+    if (ensureChatReady) {
+      const blocked = await ensureChatReady();
+      if (blocked) {
+        error = blocked;
+        return;
+      }
+      if (!online || pending || deleted || !content) return;
+    }
 
     const previousTurns = turns;
     const userTurn: Turn = {

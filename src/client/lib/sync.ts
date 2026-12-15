@@ -1,10 +1,12 @@
 import {
-  fsrsRate,
-  normalizeContext,
   normalizeTags,
-  syncApplyMutation,
+  storeBuildCreateCard,
+  storeBuildDeleteCards,
+  storeBuildRateCard,
+  storeBuildUpdateCard,
   syncReconcile,
   syncReplayPending,
+  type CardDraft,
   type CardRecord,
   type DailyActivity,
   type PendingMutation,
@@ -139,88 +141,73 @@ export async function rateCardOfflineFirst(
   rating: RatingName,
   mode: ReviewMode = 'flashcard',
 ): Promise<CardRecord> {
-  const nowMs = Date.now();
-  const reviewedAt = new Date(nowMs).toISOString();
-  const updated = fsrsRate(card, rating, nowMs);
-  const review: PendingReview = {
-    client_review_id: crypto.randomUUID(),
-    card_uuid: card.uuid,
+  const result = storeBuildRateCard(
+    card,
     rating,
     mode,
-    reviewed_at: reviewedAt,
-  };
-  await Promise.all([putLocalCard(updated), enqueuePendingReview(review)]);
-  return updated;
+    crypto.randomUUID(),
+    Date.now(),
+  );
+  await Promise.all([putLocalCard(result.card), enqueuePendingReview(result.review)]);
+  return result.card;
 }
 
 export async function createCardOfflineFirst(input: LocalCardInput): Promise<CardRecord> {
-  const uuid = crypto.randomUUID();
-  const now = new Date().toISOString();
-  const mutation: PendingMutation = {
-    id: crypto.randomUUID(),
-    type: 'create',
-    card_uuid: uuid,
+  const draft: CardDraft = {
+    uuid: crypto.randomUUID(),
     front: input.front,
     back: input.back,
-    context: normalizeContext(input.context),
     tags: normalizeTagInput(input.tags),
+    context: input.context ?? null,
     flagged: input.flagged ?? false,
-    timestamp: now,
   };
-  const card = syncApplyMutation([], mutation)[0];
-  const canonicalMutation: PendingMutation = {
-    id: mutation.id,
-    type: 'create',
-    card_uuid: uuid,
-    front: card.front,
-    back: card.back,
-    context: card.context,
-    tags: card.tags,
-    flagged: card.flagged,
-    timestamp: now,
-  };
-  await Promise.all([putLocalCard(card), enqueuePendingMutation(canonicalMutation)]);
-  return card;
+  const result = storeBuildCreateCard(
+    draft,
+    crypto.randomUUID(),
+    new Date().toISOString(),
+  );
+  if (!result.ok) throw new Error(result.error);
+  await Promise.all([putLocalCard(result.card), enqueuePendingMutation(result.mutation)]);
+  return result.card;
 }
 
 export async function updateCardOfflineFirst(
   current: CardRecord,
   patch: Partial<LocalCardInput>,
 ): Promise<CardRecord> {
-  const now = new Date().toISOString();
-  const mutation: PendingMutation = {
-    id: crypto.randomUUID(),
-    type: 'update',
-    card_uuid: current.uuid,
-    ...(patch.front !== undefined ? { front: patch.front } : {}),
-    ...(patch.back !== undefined ? { back: patch.back } : {}),
-    ...(patch.context !== undefined ? { context: patch.context } : {}),
-    ...(patch.tags !== undefined ? { tags: normalizeTagInput(patch.tags) } : {}),
-    ...(patch.flagged !== undefined ? { flagged: patch.flagged } : {}),
-    timestamp: now,
+  const draft: CardDraft = {
+    uuid: current.uuid,
+    front: patch.front ?? current.front,
+    back: patch.back ?? current.back,
+    tags: patch.tags !== undefined ? normalizeTagInput(patch.tags) : current.tags,
+    context: patch.context !== undefined ? patch.context : current.context,
+    flagged: patch.flagged !== undefined ? patch.flagged : current.flagged,
   };
-  const updated = syncApplyMutation([current], mutation)[0];
-  const canonicalMutation: PendingMutation = {
-    id: mutation.id,
-    type: 'update',
-    card_uuid: current.uuid,
-    ...(patch.front !== undefined ? { front: updated.front } : {}),
-    ...(patch.back !== undefined ? { back: updated.back } : {}),
-    ...(patch.context !== undefined ? { context: updated.context } : {}),
-    ...(patch.tags !== undefined ? { tags: updated.tags } : {}),
-    ...(patch.flagged !== undefined ? { flagged: updated.flagged } : {}),
-    timestamp: now,
-  };
-  await Promise.all([putLocalCard(updated), enqueuePendingMutation(canonicalMutation)]);
-  return updated;
+  const result = storeBuildUpdateCard(
+    current,
+    draft,
+    crypto.randomUUID(),
+    new Date().toISOString(),
+  );
+  if (!result.ok) throw new Error(result.error);
+  if (!result.changed || !result.card || !result.mutation) return current;
+  await Promise.all([
+    putLocalCard(result.card),
+    enqueuePendingMutation(result.mutation),
+  ]);
+  return result.card;
 }
 
 export async function deleteCardOfflineFirst(uuid: string): Promise<void> {
-  const mutation: PendingMutation = {
-    id: crypto.randomUUID(),
-    type: 'delete',
-    card_uuid: uuid,
-    timestamp: new Date().toISOString(),
-  };
-  await Promise.all([deleteLocalCard(uuid), enqueuePendingMutation(mutation)]);
+  const cards = await getAllLocalCards();
+  const result = storeBuildDeleteCards(
+    cards,
+    [uuid],
+    [crypto.randomUUID()],
+    new Date().toISOString(),
+  );
+  await Promise.all([
+    deleteLocalCard(uuid),
+    ...result.mutations.map((mutation) => enqueuePendingMutation(mutation)),
+  ]);
 }

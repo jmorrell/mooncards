@@ -1,11 +1,13 @@
-import type {
-  ApiKeyInfo,
-  CardStyle,
-  ChatRequest,
-  ChatResponse,
-  SyncRequest,
-  SyncResponse,
-  UserProfile,
+import {
+  storeApiEndpoint,
+  storeMapHttpError,
+  type ApiKeyInfo,
+  type CardStyle,
+  type ChatRequest,
+  type ChatResponse,
+  type SyncRequest,
+  type SyncResponse,
+  type UserProfile,
 } from '../../shared/core.js';
 
 export class ApiError extends Error {
@@ -17,20 +19,43 @@ export class ApiError extends Error {
   }
 }
 
-async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const resp = await fetch(url, {
-    credentials: 'same-origin',
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(init?.headers || {}),
-    },
-  });
-  const data = await resp.json().catch(() => ({}));
-  if (!resp.ok) {
-    throw new ApiError(resp.status, (data as { error?: string }).error || `HTTP ${resp.status}`);
+async function fetchJson<T>(
+  endpointName: string,
+  param = '',
+  body?: unknown,
+): Promise<T> {
+  const spec = storeApiEndpoint(endpointName, param);
+  if (!spec) {
+    throw new Error(`Unknown API endpoint: ${endpointName}`);
   }
-  return data as T;
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), spec.timeout_sec * 1000);
+  try {
+    const hasBody = body !== undefined;
+    const resp = await fetch(`/api/${spec.path}`, {
+      method: spec.http_method,
+      credentials: 'same-origin',
+      signal: controller.signal,
+      headers: hasBody ? { 'Content-Type': 'application/json' } : undefined,
+      ...(hasBody ? { body: JSON.stringify(body) } : {}),
+    });
+    const data: unknown = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const errorField =
+        typeof data === 'object' &&
+        data !== null &&
+        'error' in data &&
+        typeof data.error === 'string'
+          ? data.error
+          : null;
+      const mapped = storeMapHttpError(spec.path, resp.status, errorField);
+      throw new ApiError(mapped.status ?? resp.status, mapped.message);
+    }
+    return data as T;
+  } finally {
+    clearTimeout(timeoutId);
+  }
 }
 
 export interface AuthStatus {
@@ -45,55 +70,36 @@ export interface MintedKeyResponse {
 }
 
 export const api = {
-  chat: (payload: ChatRequest) =>
-    fetchJson<ChatResponse>('/api/chat', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-  authStatus: () => fetchJson<AuthStatus>('/api/auth/status'),
+  chat: (payload: ChatRequest) => fetchJson<ChatResponse>('chat', '', payload),
+  authStatus: () => fetchJson<AuthStatus>('auth_status'),
   setup: (username: string, password: string) =>
-    fetchJson<{ ok: boolean; user: UserProfile }>('/api/auth/setup', {
-      method: 'POST',
-      body: JSON.stringify({ username, password }),
+    fetchJson<{ ok: boolean; user: UserProfile }>('auth_setup', '', {
+      username,
+      password,
     }),
   login: (username: string, password: string) =>
-    fetchJson<{ ok: boolean; user: UserProfile }>('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ username, password }),
+    fetchJson<{ ok: boolean; user: UserProfile }>('auth_login', '', {
+      username,
+      password,
     }),
-  logout: () =>
-    fetchJson<{ ok: boolean }>('/api/auth/logout', {
-      method: 'POST',
-      body: JSON.stringify({}),
-    }),
+  logout: () => fetchJson<{ ok: boolean }>('auth_logout', '', {}),
   changePassword: (current_password: string, new_password: string) =>
-    fetchJson<{ ok: boolean }>('/api/auth/password', {
-      method: 'POST',
-      body: JSON.stringify({ current_password, new_password }),
+    fetchJson<{ ok: boolean }>('auth_password', '', {
+      current_password,
+      new_password,
     }),
   updateProfile: (patch: { card_style?: CardStyle; speech_lang?: string }) =>
-    fetchJson<{ user: UserProfile }>('/api/profile', {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    }),
-  sync: (payload: SyncRequest) =>
-    fetchJson<SyncResponse>('/api/sync', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    fetchJson<{ user: UserProfile }>('profile', '', patch),
+  sync: (payload: SyncRequest) => fetchJson<SyncResponse>('sync', '', payload),
   seedStarterDeck: () =>
-    fetchJson<{ created_count: number; skipped_count: number }>('/api/starter-deck', {
-      method: 'POST',
-      body: JSON.stringify({}),
-    }),
-  listKeys: () => fetchJson<{ keys: ApiKeyInfo[] }>('/api/keys'),
+    fetchJson<{ created_count: number; skipped_count: number }>(
+      'starter_deck',
+      '',
+      {},
+    ),
+  listKeys: () => fetchJson<{ keys: ApiKeyInfo[] }>('keys_list'),
   mintKey: (name: string) =>
-    fetchJson<MintedKeyResponse>('/api/keys', {
-      method: 'POST',
-      body: JSON.stringify({ name }),
-    }),
+    fetchJson<MintedKeyResponse>('keys_mint', '', { name }),
   revokeKey: (id: number) =>
-    fetchJson<{ ok: boolean }>(`/api/keys/${id}`, {
-      method: 'DELETE',
-    }),
+    fetchJson<{ ok: boolean }>('keys_revoke', String(id)),
 };

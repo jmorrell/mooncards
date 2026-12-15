@@ -1,6 +1,6 @@
 <script lang="ts">
-  import type { CardStyle } from '../../shared/core.js';
-  import { renderMarkdown } from '../lib/markdown.js';
+  import { parseMarkdown, type CardStyle } from '../../shared/core.js';
+  import MarkdownBlocks from './MarkdownBlocks.svelte';
 
   interface Props {
     content: string;
@@ -10,9 +10,9 @@
 
   let { content, style = 'sans', class: className = '' }: Props = $props();
 
-  let html = $derived(renderMarkdown(content));
+  let doc = $derived(parseMarkdown(content));
 </script>
 
-<div class="markdown-body card-font-{style} {className}" data-card-style={style}>
-  {@html html}
+<div class="markdown-body card-markdown card-font-{style} {className}" data-card-style={style}>
+  <MarkdownBlocks blocks={doc.blocks} />
 </div>
