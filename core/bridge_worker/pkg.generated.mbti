@@ -1,8 +1,21 @@
 // Generated using `moon info`, DON'T EDIT IT
 package "jmorrell/mooncards_core/bridge_worker"
 
+import {
+  "jmorrell/mooncards_core/worker_runtime",
+  "moonbitlang/core/async/js_async",
+}
+
 // Values
+pub fn js_create_do_class(@worker_runtime.JsVal) -> @worker_runtime.JsVal
+
+pub fn js_handle_do_request(@worker_runtime.RequestHandle, @worker_runtime.SqlHandle, @worker_runtime.EnvHandle) -> @js_async.Promise[@worker_runtime.ResponseHandle]
+
+pub fn js_init_do_schema(@worker_runtime.SqlHandle) -> Unit
+
 pub fn js_worker_call(String) -> String
+
+pub fn js_worker_fetch(@worker_runtime.RequestHandle, @worker_runtime.EnvHandle) -> @js_async.Promise[@worker_runtime.ResponseHandle]
 
 // Errors
 

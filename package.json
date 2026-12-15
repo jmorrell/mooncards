@@ -14,13 +14,10 @@
     "deploy": "npm run build:core && vite build && cf deploy --prebuilt"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.25.0",
     "dompurify": "^3.2.4",
-    "hono": "^4.7.4",
     "lucide-svelte": "^1.0.1",
     "marked": "^15.0.7",
-    "svelte": "^5.61.0",
-    "zod": "^3.24.2"
+    "svelte": "^5.61.0"
   },
   "devDependencies": {
     "@cloudflare/config": "^0.32.1",
