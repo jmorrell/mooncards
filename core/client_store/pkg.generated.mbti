@@ -1,0 +1,95 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "jmorrell/mooncards_core/client_store"
+
+import {
+  "jmorrell/mooncards_core/types",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn api_endpoint(String, param? : String) -> HttpEndpointSpec?
+
+pub fn build_create_card_op(CardDraft, String, String) -> Result[(@types.CardRecord, @types.PendingMutation), String]
+
+pub fn build_delete_cards_ops(Array[@types.CardRecord], Array[String], Array[String], String) -> (Array[@types.CardRecord], Array[@types.PendingMutation])
+
+pub fn build_rate_card_op(@types.CardRecord, @types.Rating, @types.ReviewMode, String, Int64) -> (@types.CardRecord, @types.PendingReview)
+
+pub fn build_update_card_op(@types.CardRecord, CardDraft, String, String) -> Result[(@types.CardRecord, @types.PendingMutation)?, String]
+
+pub fn check_account_switch(String?, String, Int32) -> Result[Bool, String]
+
+pub fn check_chat_precondition(Bool, Bool, Int32, String?) -> ChatGuardResult
+
+pub fn check_server_switch(String, String, Int32) -> Result[String, String]
+
+pub fn map_http_error(String, Int32, String?) -> MappedApiError
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct CardDraft {
+  uuid : String
+  front : String
+  back : String
+  tags : Array[String]
+  context : String?
+  flagged : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ChatGuardResult {
+  Proceed
+  NeedsSync
+  BlockedOffline
+  BlockedError(String)
+}
+pub fn ChatGuardResult::to_wire_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct HttpEndpointSpec {
+  http_method : String
+  path : String
+  timeout_sec : Int32
+  expect_auth : Bool
+}
+pub fn HttpEndpointSpec::to_wire_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MappedApiError {
+  Unauthorized(String)
+  ServerError(Int32, String)
+  InvalidResponse(String)
+}
+pub fn MappedApiError::to_wire_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SyncCoordinator {
+  in_flight : Bool
+  sync_again : Bool
+  fresh_requested : Bool
+}
+pub fn SyncCoordinator::finish_sync(Self, Bool, Int32) -> SyncFinishDecision
+pub fn SyncCoordinator::idle() -> Self
+pub fn SyncCoordinator::request_sync(Self, Bool) -> SyncStartDecision
+pub fn SyncCoordinator::to_wire_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SyncFinishDecision {
+  Done(SyncCoordinator)
+  RunAgain(SyncCoordinator)
+}
+pub fn SyncFinishDecision::to_wire_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SyncStartDecision {
+  StartNow(SyncCoordinator)
+  WaitInFlight(SyncCoordinator)
+}
+pub fn SyncStartDecision::to_wire_json(Self) -> @json.Json
+
+// Type aliases
+
+// Traits
