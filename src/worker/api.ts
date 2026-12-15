@@ -38,7 +38,7 @@ import {
   workerValidateProfilePatch,
   type CardStyle,
   type SyncRequest,
-} from '../shared/core.js';
+} from '../shared/worker-core.js';
 import type { AuthUser, DoEnv } from './env.js';
 
 type AppVariables = {

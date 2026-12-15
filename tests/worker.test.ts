@@ -22,7 +22,7 @@ import { createDoApp } from '../src/worker/index.js';
 import { createMcpServer } from '../src/worker/mcp.js';
 import { initSchema } from '../src/worker/sql.js';
 import type { SqlRunResult, SqlStore } from '../src/worker/sql.js';
-import type { ChatRequest, SyncResponse } from '../src/shared/core.js';
+import type { ChatRequest, SyncResponse } from '../src/shared/worker-core.js';
 
 class NodeSqliteStore implements SqlStore {
   private readonly db: DatabaseSync;

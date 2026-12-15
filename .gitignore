@@ -9,5 +9,7 @@ ios/DerivedData/
 ios/MoonCards.xcodeproj/
 ios/MoonCardsCore/
 src/shared/mooncards_core.mjs
+src/shared/mooncards_client_core.mjs
+src/shared/mooncards_worker_core.mjs
 .DS_Store
 *.log
