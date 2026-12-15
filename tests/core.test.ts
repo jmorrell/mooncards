@@ -812,7 +812,7 @@ describe('MoonBit client bridge: direct JS marshaling', () => {
 describe('MoonBit core: markdown parsing and URL sanitization', () => {
   it('parses block and inline markdown into the safe AST', () => {
     const doc = parseMarkdown(
-      '# Title\n\nHello **world** *em* ~~old~~ `code` [link](https://example.com) ![img](/pic.png)\n\n> quote\n\n- one\n- two\n\n3. third\n4. fourth\n\n---\n\n```ts\nlet x = 1\n```\n\n| A | B |\n| --- | --- |\n| **x** | `y` |',
+      '# Title\n\nHello **world** *em* ~~old~~ `code` [link](https://example.com) ![img](https://example.com/pic.png)\n\n> quote\n\n- one\n- two\n\n3. third\n4. fourth\n\n---\n\n```ts\nlet x = 1\n```\n\n| A | B |\n| --- | --- |\n| **x** | `y` |',
     );
     expect(doc.blocks).toEqual([
       { type: 'heading', level: 1, children: [{ type: 'text', text: 'Title' }] },
@@ -834,7 +834,7 @@ describe('MoonBit core: markdown parsing and URL sanitization', () => {
             children: [{ type: 'text', text: 'link' }],
           },
           { type: 'text', text: ' ' },
-          { type: 'image', alt: 'img', url: '/pic.png' },
+          { type: 'image', alt: 'img', url: 'https://example.com/pic.png' },
         ],
       },
       { type: 'blockquote', blocks: [{ type: 'paragraph', children: [{ type: 'text', text: 'quote' }] }] },
@@ -884,17 +884,32 @@ describe('MoonBit core: markdown parsing and URL sanitization', () => {
 
   it('sanitizes URLs with an allowlist and rejects unsafe schemes', () => {
     expect(sanitizeUrl('https://example.com/a')).toBe('https://example.com/a');
+    expect(sanitizeUrl('http://example.com')).toBe('http://example.com');
     expect(sanitizeUrl('HTTP://example.com')).toBe('HTTP://example.com');
-    expect(sanitizeUrl('mailto:a@b.com')).toBe('mailto:a@b.com');
-    expect(sanitizeUrl('  /relative/path \t')).toBe('/relative/path');
     expect(sanitizeUrl('\t https://ok.test \n')).toBe('https://ok.test');
     expect(sanitizeUrl('javascript:alert(1)')).toBeNull();
+    expect(sanitizeUrl('java\tscript:alert(1)')).toBeNull();
     expect(sanitizeUrl('  JaVaScRiPt:foo')).toBeNull();
+    expect(sanitizeUrl('data:text/html,<script>')).toBeNull();
     expect(sanitizeUrl('data:text/html,hi')).toBeNull();
     expect(sanitizeUrl('vbscript:msgbox(1)')).toBeNull();
+    expect(sanitizeUrl('mailto:test@example.com')).toBeNull();
+    expect(sanitizeUrl('mailto:a@b.com')).toBeNull();
+    expect(sanitizeUrl('/relative/path')).toBeNull();
+    expect(sanitizeUrl('  /relative/path \t')).toBeNull();
+    expect(sanitizeUrl('/\\evil.com')).toBeNull();
+    expect(sanitizeUrl('//evil.com')).toBeNull();
     expect(sanitizeUrl('//evil.example/x')).toBeNull();
+    expect(sanitizeUrl('https:///bad')).toBeNull();
+    expect(sanitizeUrl('https://\\evil')).toBeNull();
+    expect(sanitizeUrl('https://?x')).toBeNull();
+    expect(sanitizeUrl('https://#x')).toBeNull();
+    expect(sanitizeUrl('https://example.com/a b')).toBeNull();
     expect(sanitizeUrl('ftp://example.com')).toBeNull();
+    expect(sanitizeUrl('file:///etc/passwd')).toBeNull();
+    expect(sanitizeUrl('blob:https://example.com/x')).toBeNull();
     expect(sanitizeUrl('   ')).toBeNull();
+    expect(sanitizeUrl('')).toBeNull();
     expect(sanitizeUrl('https://')).toBeNull();
   });
 });

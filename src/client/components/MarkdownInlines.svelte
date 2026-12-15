@@ -7,6 +7,10 @@
   }
 
   let { nodes }: Props = $props();
+
+  function isSafeHttpUrl(url: string): boolean {
+    return /^https?:\/\/[^/\\?#\s]/i.test(url);
+  }
 </script>
 
 {#each nodes as node, index (index)}
@@ -21,11 +25,19 @@
   {:else if node.type === 'code'}
     <code>{node.code}</code>
   {:else if node.type === 'link'}
-    <a href={node.url} target="_blank" rel="noopener noreferrer">
+    {#if isSafeHttpUrl(node.url)}
+      <a href={node.url} target="_blank" rel="noopener noreferrer">
+        <MarkdownInlines nodes={node.children} />
+      </a>
+    {:else}
       <MarkdownInlines nodes={node.children} />
-    </a>
+    {/if}
   {:else if node.type === 'image'}
-    <img src={node.url} alt={node.alt} loading="lazy" />
+    {#if isSafeHttpUrl(node.url)}
+      <img src={node.url} alt={node.alt} loading="lazy" />
+    {:else}
+      {node.alt}
+    {/if}
   {:else if node.type === 'line_break'}
     <br />
   {/if}

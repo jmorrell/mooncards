@@ -63,6 +63,14 @@ struct MarkdownText: View {
     }
 }
 
+private func safeHttpURL(_ raw: String) -> URL? {
+    guard let url = URL(string: raw),
+          let scheme = url.scheme?.lowercased(),
+          scheme == "http" || scheme == "https",
+          let host = url.host, !host.isEmpty else { return nil }
+    return url
+}
+
 private func markdownPlainText(_ nodes: [MarkdownInline]) -> String {
     nodes.map { node in
         switch node {
@@ -98,7 +106,7 @@ private func markdownInlineNodeText(_ node: MarkdownInline, size: Font.TextStyle
             .font(.system(size, design: .monospaced))
             .foregroundColor(Color.pine)
     case .link(let url, let children):
-        if let target = URL(string: url), !url.isEmpty {
+        if let target = safeHttpURL(url) {
             var attributed = AttributedString(markdownPlainText(children))
             attributed.link = target
             attributed.foregroundColor = Color.accentColor
@@ -189,7 +197,7 @@ private struct MarkdownImageView: View {
     let weight: Font.Weight
 
     var body: some View {
-        if let target = URL(string: url), !url.isEmpty {
+        if let target = safeHttpURL(url) {
             AsyncImage(url: target) { phase in
                 switch phase {
                 case .success(let image):

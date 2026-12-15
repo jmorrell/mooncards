@@ -115,28 +115,21 @@ pub fn sanitize_url(raw : String) -> String? {
   }
   let trimmed = chars_to_string(chars, start, end)
   let lower = trimmed.to_lower()
-  if lower.has_prefix("https://") {
-    if trimmed.length() > 8 {
-      return Some(trimmed)
-    }
+  let authority_start = if lower.has_prefix("https://") {
+    8
+  } else if lower.has_prefix("http://") {
+    7
+  } else {
     return None
   }
-  if lower.has_prefix("http://") {
-    if trimmed.length() > 7 {
-      return Some(trimmed)
-    }
+  if trimmed.length() <= authority_start {
     return None
   }
-  if lower.has_prefix("mailto:") {
-    if trimmed.length() > 7 {
-      return Some(trimmed)
-    }
+  let first = chars[start + authority_start]
+  if first == '/' || first == '\\' || first == '?' || first == '#' {
     return None
   }
-  if trimmed.has_prefix("/") && !trimmed.has_prefix("//") {
-    return Some(trimmed)
-  }
-  None
+  Some(trimmed)
 }
 
 ///|
