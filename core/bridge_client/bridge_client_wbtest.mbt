@@ -129,3 +129,152 @@ test "client bridge builds practice sessions and stats" {
   assert_eq(js_get_int(stats, "total_cards", -1), 3)
   assert_eq(js_get_int(stats, "new_cards", -1), 3)
 }
+
+///|
+test "client bridge exposes markdown parsing and url sanitizing" {
+  let doc = mc_parse_markdown(
+    "# Title\n\n**bold** [x](https://example.com) `c`\n\n- a\n- b",
+  )
+  let blocks = js_get_val(doc, "blocks")
+  assert_eq(js_arr_len(blocks), 3)
+  let heading = js_arr_get(blocks, 0)
+  assert_eq(js_get_str(heading, "type", ""), "heading")
+  assert_eq(js_get_int(heading, "level", -1), 1)
+  let paragraph = js_arr_get(blocks, 1)
+  let inlines = js_get_val(paragraph, "children")
+  assert_eq(js_get_str(js_arr_get(inlines, 0), "type", ""), "strong")
+  assert_eq(js_get_str(js_arr_get(inlines, 1), "type", ""), "text")
+  assert_eq(js_get_str(js_arr_get(inlines, 2), "type", ""), "link")
+  assert_eq(
+    js_get_str(js_arr_get(inlines, 2), "url", ""),
+    "https://example.com",
+  )
+  let list = js_arr_get(blocks, 2)
+  assert_eq(js_get_str(list, "type", ""), "bullet_list")
+  assert_eq(js_arr_len(js_get_val(list, "items")), 2)
+  let safe = mc_sanitize_url("  https://ok.test ")
+  assert_true(js_is_str(safe))
+  assert_eq(js_as_str(safe), "https://ok.test")
+  assert_true(js_is_nil(mc_sanitize_url("javascript:alert(1)")))
+}
+
+///|
+test "client bridge exposes client store operations" {
+  let draft = js_obj()
+  js_set_str(draft, "uuid", "u1")
+  js_set_str(draft, "front", "  Hola  ")
+  js_set_str(draft, "back", "  Hi  ")
+  js_set_str_arr(draft, "tags", ["#Spanish", "greeting"])
+  js_set_str(draft, "context", "  note  ")
+  js_set_bool(draft, "flagged", true)
+  let created = mc_store_build_create_card(
+    draft, "m1", "2026-12-08T12:00:00.000Z",
+  )
+  assert_true(js_get_bool(created, "ok", false))
+  let card = js_get_val(created, "card")
+  assert_eq(js_get_str(card, "front", ""), "Hola")
+  assert_eq(js_get_str(card, "context", ""), "note")
+  let mutation = js_get_val(created, "mutation")
+  assert_eq(js_get_str(mutation, "id", ""), "m1")
+  assert_eq(js_get_str(mutation, "type", ""), "create")
+
+  let noop = mc_store_build_update_card(
+    card, draft, "m2", "2026-12-08T13:00:00.000Z",
+  )
+  assert_true(js_get_bool(noop, "ok", false))
+  assert_false(js_get_bool(noop, "changed", true))
+
+  let changed_draft = js_obj()
+  js_set_str(changed_draft, "uuid", "u1")
+  js_set_str(changed_draft, "front", "Hola!")
+  js_set_str(changed_draft, "back", "Hi")
+  js_set_str_arr(changed_draft, "tags", ["spanish", "greeting"])
+  js_set_str(changed_draft, "context", "note")
+  js_set_bool(changed_draft, "flagged", true)
+  let updated = mc_store_build_update_card(
+    card, changed_draft, "m3", "2026-12-08T13:00:00.000Z",
+  )
+  assert_true(js_get_bool(updated, "changed", false))
+  assert_eq(js_get_str(js_get_val(updated, "card"), "front", ""), "Hola!")
+
+  let cards = js_arr_new()
+  js_arr_push(cards, card)
+  let deleted = mc_store_build_delete_cards(
+    cards,
+    str_array_to_js(["u1"]),
+    str_array_to_js(["m4"]),
+    "2026-12-08T14:00:00.000Z",
+  )
+  assert_eq(js_arr_len(js_get_val(deleted, "cards")), 0)
+  assert_eq(js_arr_len(js_get_val(deleted, "mutations")), 1)
+
+  let rated = mc_store_build_rate_card(
+    card, "Good", "choice", "r1", 1_766_000_000_000.0,
+  )
+  assert_eq(js_get_int(js_get_val(rated, "card"), "times_reviewed", 0), 1)
+  assert_eq(js_get_str(js_get_val(rated, "review"), "mode", ""), "choice")
+
+  let idle = js_obj()
+  let start = mc_store_sync_request(idle, false)
+  assert_eq(js_get_str(start, "action", ""), "start_now")
+  let started = js_get_val(start, "state")
+  assert_true(js_get_bool(started, "in_flight", false))
+  let wait = mc_store_sync_request(started, true)
+  assert_eq(js_get_str(wait, "action", ""), "wait_in_flight")
+  assert_true(js_get_bool(js_get_val(wait, "state"), "fresh_requested", false))
+  let finish = mc_store_sync_finish(started, true, 1)
+  assert_eq(js_get_str(finish, "action", ""), "run_again")
+  let done = mc_store_sync_finish(started, true, 0)
+  assert_eq(js_get_str(done, "action", ""), "done")
+
+  let switched = mc_store_check_server_switch(
+    "https://old.example", "https://new.example/", 0,
+  )
+  assert_true(js_get_bool(switched, "ok", false))
+  assert_eq(js_get_str(switched, "url", ""), "https://new.example")
+  let blocked_switch = mc_store_check_server_switch(
+    "https://old.example", "https://new.example", 1,
+  )
+  assert_false(js_get_bool(blocked_switch, "ok", true))
+
+  let account = mc_store_check_account_switch(js_str_val("alice"), "bob", 0)
+  assert_true(js_get_bool(account, "clear_cache", false))
+  let same = mc_store_check_account_switch(js_str_val("alice"), "alice", 5)
+  assert_true(js_get_bool(same, "ok", false))
+  assert_false(js_get_bool(same, "clear_cache", true))
+  let blocked_account = mc_store_check_account_switch(
+    js_str_val("alice"),
+    "bob",
+    1,
+  )
+  assert_false(js_get_bool(blocked_account, "ok", true))
+
+  let guard_result = mc_store_check_chat_precondition(true, true, 0, js_null())
+  assert_eq(js_get_str(guard_result, "status", ""), "proceed")
+  let offline = mc_store_check_chat_precondition(false, true, 0, js_null())
+  assert_eq(js_get_str(offline, "status", ""), "blocked_offline")
+  let blocked = mc_store_check_chat_precondition(
+    true,
+    true,
+    2,
+    js_str_val("Server rejected sync"),
+  )
+  assert_eq(js_get_str(blocked, "status", ""), "blocked_error")
+  assert_eq(js_get_str(blocked, "error", ""), "Server rejected sync")
+
+  let endpoint = mc_store_api_endpoint("keys_revoke", js_str_val("42"))
+  assert_eq(js_get_str(endpoint, "http_method", ""), "DELETE")
+  assert_eq(js_get_str(endpoint, "path", ""), "keys/42")
+  assert_true(js_is_nil(mc_store_api_endpoint("missing", js_null())))
+
+  let unauthorized = mc_store_map_http_error("sync", 401, js_null())
+  assert_eq(js_get_str(unauthorized, "kind", ""), "unauthorized")
+  let server = mc_store_map_http_error(
+    "chat",
+    404,
+    js_str_val("Custom missing"),
+  )
+  assert_eq(js_get_str(server, "kind", ""), "server_error")
+  assert_eq(js_get_int(server, "status", 0), 404)
+  assert_eq(js_get_str(server, "message", ""), "Custom missing")
+}

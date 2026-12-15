@@ -6,6 +6,8 @@ import {
   "jmorrell/mooncards_core/choices",
   "jmorrell/mooncards_core/practice",
   "jmorrell/mooncards_core/sync",
+  "jmorrell/mooncards_core/markdown",
+  "jmorrell/mooncards_core/client_store",
 }
 
 pkgtype(kind: "foreign_library")

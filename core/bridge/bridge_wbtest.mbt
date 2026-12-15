@@ -495,3 +495,335 @@ test "dispatch worker logic operations" {
     _ => fail("expected web search result")
   }
 }
+
+///|
+test "dispatch markdown operations" {
+  let p = params()
+  p.set(
+    "input",
+    Json::string("# Title\n\n**bold** [x](https://example.com)\n\n- a\n- b"),
+  )
+  match test_call_ok("parse_markdown", p) {
+    Object(m) =>
+      match m.get("blocks") {
+        Some(Array(blocks)) => {
+          assert_eq(blocks.length(), 3)
+          match blocks[0] {
+            Object(h) => {
+              assert_eq(@types.json_get_string(h, "type"), Some("heading"))
+              assert_eq(@types.json_get_int(h, "level"), Some(1))
+            }
+            _ => fail("expected heading block")
+          }
+          match blocks[1] {
+            Object(para) =>
+              match para.get("children") {
+                Some(Array(inlines)) => {
+                  assert_eq(inlines.length(), 3)
+                  match inlines[0] {
+                    Object(strong) =>
+                      assert_eq(
+                        @types.json_get_string(strong, "type"),
+                        Some("strong"),
+                      )
+                    _ => fail("expected strong inline")
+                  }
+                }
+                _ => fail("expected inline children")
+              }
+            _ => fail("expected paragraph block")
+          }
+        }
+        _ => fail("expected blocks array")
+      }
+    _ => fail("expected markdown doc")
+  }
+  let p2 = params()
+  p2.set("raw", Json::string("  https://ok.test "))
+  assert_eq(test_call_ok("sanitize_url", p2), Json::string("https://ok.test"))
+  let p3 = params()
+  p3.set("raw", Json::string("javascript:alert(1)"))
+  assert_eq(test_call_ok("sanitize_url", p3), Json::null())
+}
+
+///|
+fn test_draft_json(
+  uuid : String,
+  front : String,
+  back : String,
+  tags : Array[String],
+  context : Json,
+  flagged : Bool,
+) -> Json {
+  let m : Map[String, Json] = Map([])
+  m.set("uuid", Json::string(uuid))
+  m.set("front", Json::string(front))
+  m.set("back", Json::string(back))
+  m.set("tags", Json::array(tags.map(fn(tag) { Json::string(tag) })))
+  m.set("context", context)
+  m.set("flagged", Json::boolean(flagged))
+  Json::object(m)
+}
+
+///|
+test "dispatch client store operations" {
+  let draft = test_draft_json(
+    "u1",
+    "  Hola  ",
+    "  Hi  ",
+    ["#Spanish", "greeting"],
+    Json::string("  note  "),
+    true,
+  )
+  let p = params()
+  p.set("draft", draft)
+  p.set("mutation_id", Json::string("m1"))
+  p.set("now_iso", Json::string("2026-12-08T12:00:00.000Z"))
+  let created = test_call_ok("store_build_create_card", p)
+  let card = match created {
+    Object(m) =>
+      match m.get("card") {
+        Some(c) => c
+        None => fail("missing card")
+      }
+    _ => fail("expected create result")
+  }
+  match card {
+    Object(m) => {
+      assert_eq(@types.json_get_string(m, "front"), Some("Hola"))
+      assert_eq(@types.json_get_string(m, "context"), Some("note"))
+    }
+    _ => fail("expected card object")
+  }
+
+  let noop_params = params()
+  noop_params.set("previous", card)
+  noop_params.set("draft", draft)
+  noop_params.set("mutation_id", Json::string("m2"))
+  noop_params.set("now_iso", Json::string("2026-12-08T13:00:00.000Z"))
+  match test_call_ok("store_build_update_card", noop_params) {
+    Object(m) => assert_eq(@types.json_get_bool(m, "changed"), Some(false))
+    _ => fail("expected noop update result")
+  }
+
+  let changed_draft = test_draft_json(
+    "u1",
+    "Hola!",
+    "Hi",
+    ["greeting", "spanish"],
+    Json::string("note"),
+    true,
+  )
+  let changed_params = params()
+  changed_params.set("previous", card)
+  changed_params.set("draft", changed_draft)
+  changed_params.set("mutation_id", Json::string("m3"))
+  changed_params.set("now_iso", Json::string("2026-12-08T13:00:00.000Z"))
+  match test_call_ok("store_build_update_card", changed_params) {
+    Object(m) => {
+      assert_eq(@types.json_get_bool(m, "changed"), Some(true))
+      match m.get("card") {
+        Some(Object(c)) =>
+          assert_eq(@types.json_get_string(c, "front"), Some("Hola!"))
+        _ => fail("expected updated card")
+      }
+    }
+    _ => fail("expected changed update result")
+  }
+
+  let delete_params = params()
+  delete_params.set("cards", Json::array([card]))
+  delete_params.set("uuids", Json::array(["u1"]))
+  delete_params.set("mutation_ids", Json::array(["m4"]))
+  delete_params.set("now_iso", Json::string("2026-12-08T14:00:00.000Z"))
+  match test_call_ok("store_build_delete_cards", delete_params) {
+    Object(m) => {
+      match m.get("cards") {
+        Some(Array(items)) => assert_eq(items.length(), 0)
+        _ => fail("expected remaining cards")
+      }
+      match m.get("mutations") {
+        Some(Array(items)) => assert_eq(items.length(), 1)
+        _ => fail("expected delete mutations")
+      }
+    }
+    _ => fail("expected delete result")
+  }
+
+  let rate_params = params()
+  rate_params.set("card", card)
+  rate_params.set("rating", Json::string("Good"))
+  rate_params.set("mode", Json::string("choice"))
+  rate_params.set("review_id", Json::string("r1"))
+  rate_params.set("now_ms", Json::number(1_766_000_000_000.0))
+  match test_call_ok("store_build_rate_card", rate_params) {
+    Object(m) => {
+      match m.get("card") {
+        Some(Object(c)) =>
+          assert_eq(@types.json_get_int(c, "times_reviewed"), Some(1))
+        _ => fail("expected rated card")
+      }
+      match m.get("review") {
+        Some(Object(r)) =>
+          assert_eq(@types.json_get_string(r, "mode"), Some("choice"))
+        _ => fail("expected pending review")
+      }
+    }
+    _ => fail("expected rate result")
+  }
+
+  let idle : Map[String, Json] = Map([])
+  idle.set("in_flight", Json::boolean(false))
+  idle.set("sync_again", Json::boolean(false))
+  idle.set("fresh_requested", Json::boolean(false))
+  let start_params = params()
+  start_params.set("coord", Json::object(idle))
+  start_params.set("fresh", Json::boolean(false))
+  let start = test_call_ok("store_sync_request", start_params)
+  let started = match start {
+    Object(m) => {
+      assert_eq(@types.json_get_string(m, "action"), Some("start_now"))
+      match m.get("state") {
+        Some(s) => s
+        None => fail("missing sync state")
+      }
+    }
+    _ => fail("expected sync start decision")
+  }
+
+  let wait_params = params()
+  wait_params.set("coord", started)
+  wait_params.set("fresh", Json::boolean(true))
+  match test_call_ok("store_sync_request", wait_params) {
+    Object(m) => {
+      assert_eq(@types.json_get_string(m, "action"), Some("wait_in_flight"))
+      match m.get("state") {
+        Some(Object(s)) =>
+          assert_eq(@types.json_get_bool(s, "fresh_requested"), Some(true))
+        _ => fail("expected waiting state")
+      }
+    }
+    _ => fail("expected sync wait decision")
+  }
+  let finish_params = params()
+  finish_params.set("coord", started)
+  finish_params.set("online", Json::boolean(true))
+  finish_params.set("pending_count", Json::number(1.0))
+  match test_call_ok("store_sync_finish", finish_params) {
+    Object(m) =>
+      assert_eq(@types.json_get_string(m, "action"), Some("run_again"))
+    _ => fail("expected run_again decision")
+  }
+  let done_params = params()
+  done_params.set("coord", started)
+  done_params.set("online", Json::boolean(true))
+  done_params.set("pending_count", Json::number(0.0))
+  match test_call_ok("store_sync_finish", done_params) {
+    Object(m) => assert_eq(@types.json_get_string(m, "action"), Some("done"))
+    _ => fail("expected done decision")
+  }
+
+  let switch_params = params()
+  switch_params.set("current_server", Json::string("https://old.example"))
+  switch_params.set("target_server_raw", Json::string("https://new.example/"))
+  switch_params.set("pending_count", Json::number(0.0))
+  assert_eq(
+    test_call_ok("store_check_server_switch", switch_params),
+    Json::string("https://new.example"),
+  )
+  let blocked_switch = params()
+  blocked_switch.set("current_server", Json::string("https://old.example"))
+  blocked_switch.set("target_server_raw", Json::string("https://new.example"))
+  blocked_switch.set("pending_count", Json::number(1.0))
+  assert_true(
+    test_call_err("store_check_server_switch", blocked_switch).length() > 0,
+  )
+
+  let account_params = params()
+  account_params.set("current_username", Json::string("alice"))
+  account_params.set("incoming_username", Json::string("bob"))
+  account_params.set("pending_count", Json::number(0.0))
+  match test_call_ok("store_check_account_switch", account_params) {
+    Object(m) => assert_eq(@types.json_get_bool(m, "clear_cache"), Some(true))
+    _ => fail("expected account switch result")
+  }
+  let same_account = params()
+  same_account.set("current_username", Json::string("alice"))
+  same_account.set("incoming_username", Json::string("alice"))
+  same_account.set("pending_count", Json::number(5.0))
+  match test_call_ok("store_check_account_switch", same_account) {
+    Object(m) => assert_eq(@types.json_get_bool(m, "clear_cache"), Some(false))
+    _ => fail("expected same account result")
+  }
+  let blocked_account = params()
+  blocked_account.set("current_username", Json::string("alice"))
+  blocked_account.set("incoming_username", Json::string("bob"))
+  blocked_account.set("pending_count", Json::number(1.0))
+  assert_true(
+    test_call_err("store_check_account_switch", blocked_account).length() > 0,
+  )
+
+  let chat_params = params()
+  chat_params.set("online", Json::boolean(true))
+  chat_params.set("signed_in", Json::boolean(true))
+  chat_params.set("pending_count", Json::number(0.0))
+  chat_params.set("last_sync_error", Json::null())
+  match test_call_ok("store_check_chat_precondition", chat_params) {
+    Object(m) => assert_eq(@types.json_get_string(m, "status"), Some("proceed"))
+    _ => fail("expected proceed guard")
+  }
+  let blocked_chat = params()
+  blocked_chat.set("online", Json::boolean(true))
+  blocked_chat.set("signed_in", Json::boolean(true))
+  blocked_chat.set("pending_count", Json::number(2.0))
+  blocked_chat.set("last_sync_error", Json::string("Server rejected sync"))
+  match test_call_ok("store_check_chat_precondition", blocked_chat) {
+    Object(m) => {
+      assert_eq(@types.json_get_string(m, "status"), Some("blocked_error"))
+      assert_eq(
+        @types.json_get_string(m, "error"),
+        Some("Server rejected sync"),
+      )
+    }
+    _ => fail("expected blocked error guard")
+  }
+
+  let endpoint_params = params()
+  endpoint_params.set("name", Json::string("keys_revoke"))
+  endpoint_params.set("param", Json::string("42"))
+  match test_call_ok("store_api_endpoint", endpoint_params) {
+    Object(m) => {
+      assert_eq(@types.json_get_string(m, "http_method"), Some("DELETE"))
+      assert_eq(@types.json_get_string(m, "path"), Some("keys/42"))
+    }
+    _ => fail("expected endpoint spec")
+  }
+  let missing_endpoint = params()
+  missing_endpoint.set("name", Json::string("missing"))
+  assert_eq(test_call_ok("store_api_endpoint", missing_endpoint), Json::null())
+
+  let map_params = params()
+  map_params.set("path", Json::string("sync"))
+  map_params.set("status", Json::number(401.0))
+  map_params.set("error_field", Json::null())
+  match test_call_ok("store_map_http_error", map_params) {
+    Object(m) =>
+      assert_eq(@types.json_get_string(m, "kind"), Some("unauthorized"))
+    _ => fail("expected unauthorized mapped error")
+  }
+  let map_params2 = params()
+  map_params2.set("path", Json::string("chat"))
+  map_params2.set("status", Json::number(404.0))
+  map_params2.set("error_field", Json::null())
+  match test_call_ok("store_map_http_error", map_params2) {
+    Object(m) => {
+      assert_eq(@types.json_get_string(m, "kind"), Some("server_error"))
+      assert_eq(@types.json_get_int(m, "status"), Some(404))
+      assert_eq(
+        @types.json_get_string(m, "message"),
+        Some("This server doesn’t offer card chat yet."),
+      )
+    }
+    _ => fail("expected server error mapping")
+  }
+}

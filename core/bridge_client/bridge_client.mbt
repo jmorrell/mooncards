@@ -786,3 +786,457 @@ pub fn mc_build_mcp_config(base_url : String, token : String) -> String {
 pub fn mc_format_clipboard_card(card : JsVal) -> String {
   @sync.format_clipboard_card(card_from_js(card))
 }
+
+///|
+fn md_inlines_to_js(nodes : Array[@markdown.InlineNode]) -> JsVal {
+  let arr = js_arr_new()
+  for node in nodes {
+    js_arr_push(arr, md_inline_to_js(node))
+  }
+  arr
+}
+
+///|
+fn md_inline_rows_to_js(rows : Array[Array[@markdown.InlineNode]]) -> JsVal {
+  let arr = js_arr_new()
+  for row in rows {
+    js_arr_push(arr, md_inlines_to_js(row))
+  }
+  arr
+}
+
+///|
+fn md_table_rows_to_js(
+  rows : Array[Array[Array[@markdown.InlineNode]]],
+) -> JsVal {
+  let arr = js_arr_new()
+  for row in rows {
+    js_arr_push(arr, md_inline_rows_to_js(row))
+  }
+  arr
+}
+
+///|
+fn md_inline_to_js(node : @markdown.InlineNode) -> JsVal {
+  let o = js_obj()
+  match node {
+    @markdown.Text(text) => {
+      js_set_str(o, "type", "text")
+      js_set_str(o, "text", text)
+    }
+    @markdown.Strong(children) => {
+      js_set_str(o, "type", "strong")
+      js_set_val(o, "children", md_inlines_to_js(children))
+    }
+    @markdown.Em(children) => {
+      js_set_str(o, "type", "em")
+      js_set_val(o, "children", md_inlines_to_js(children))
+    }
+    @markdown.Strike(children) => {
+      js_set_str(o, "type", "strike")
+      js_set_val(o, "children", md_inlines_to_js(children))
+    }
+    @markdown.Code(code) => {
+      js_set_str(o, "type", "code")
+      js_set_str(o, "code", code)
+    }
+    @markdown.Link(label~, url~) => {
+      js_set_str(o, "type", "link")
+      js_set_str(o, "url", url)
+      js_set_val(o, "children", md_inlines_to_js(label))
+    }
+    @markdown.Image(alt~, url~) => {
+      js_set_str(o, "type", "image")
+      js_set_str(o, "alt", alt)
+      js_set_str(o, "url", url)
+    }
+    @markdown.LineBreak => js_set_str(o, "type", "line_break")
+  }
+  o
+}
+
+///|
+fn md_blocks_to_js(blocks : Array[@markdown.BlockNode]) -> JsVal {
+  let arr = js_arr_new()
+  for block in blocks {
+    js_arr_push(arr, md_block_to_js(block))
+  }
+  arr
+}
+
+///|
+fn md_block_to_js(block : @markdown.BlockNode) -> JsVal {
+  let o = js_obj()
+  match block {
+    @markdown.Paragraph(children) => {
+      js_set_str(o, "type", "paragraph")
+      js_set_val(o, "children", md_inlines_to_js(children))
+    }
+    @markdown.Heading(level~, children~) => {
+      js_set_str(o, "type", "heading")
+      js_set_int(o, "level", level)
+      js_set_val(o, "children", md_inlines_to_js(children))
+    }
+    @markdown.CodeBlock(lang~, code~) => {
+      js_set_str(o, "type", "code_block")
+      js_set_opt_string(o, "lang", lang)
+      js_set_str(o, "code", code)
+    }
+    @markdown.Blockquote(blocks) => {
+      js_set_str(o, "type", "blockquote")
+      js_set_val(o, "blocks", md_blocks_to_js(blocks))
+    }
+    @markdown.BulletList(items) => {
+      js_set_str(o, "type", "bullet_list")
+      js_set_val(o, "items", md_inline_rows_to_js(items))
+    }
+    @markdown.OrderedList(start~, items~) => {
+      js_set_str(o, "type", "ordered_list")
+      js_set_int(o, "start", start)
+      js_set_val(o, "items", md_inline_rows_to_js(items))
+    }
+    @markdown.Table(headers~, rows~) => {
+      js_set_str(o, "type", "table")
+      js_set_val(o, "headers", md_inline_rows_to_js(headers))
+      js_set_val(o, "rows", md_table_rows_to_js(rows))
+    }
+    @markdown.HorizontalRule => js_set_str(o, "type", "hr")
+  }
+  o
+}
+
+///|
+#export_name("mc_parse_markdown")
+pub fn mc_parse_markdown(input : String) -> JsVal {
+  let doc = @markdown.parse_markdown(input)
+  let o = js_obj()
+  js_set_val(o, "blocks", md_blocks_to_js(doc.blocks))
+  o
+}
+
+///|
+#export_name("mc_sanitize_url")
+pub fn mc_sanitize_url(raw : String) -> JsVal {
+  match @markdown.sanitize_url(raw) {
+    Some(url) => js_str_val(url)
+    None => js_null()
+  }
+}
+
+///|
+fn draft_from_js(v : JsVal) -> @client_store.CardDraft {
+  let o = if js_is_obj(v) { v } else { js_obj() }
+  {
+    uuid: js_get_str(o, "uuid", ""),
+    front: js_get_str(o, "front", ""),
+    back: js_get_str(o, "back", ""),
+    tags: js_get_str_arr(o, "tags"),
+    context: js_get_opt_string(o, "context"),
+    flagged: js_get_bool(o, "flagged", false),
+  }
+}
+
+///|
+fn coord_from_js(v : JsVal) -> @client_store.SyncCoordinator {
+  let o = if js_is_obj(v) { v } else { js_obj() }
+  {
+    in_flight: js_get_bool(o, "in_flight", false),
+    sync_again: js_get_bool(o, "sync_again", false),
+    fresh_requested: js_get_bool(o, "fresh_requested", false),
+  }
+}
+
+///|
+fn coord_to_js(coord : @client_store.SyncCoordinator) -> JsVal {
+  let o = js_obj()
+  js_set_bool(o, "in_flight", coord.in_flight)
+  js_set_bool(o, "sync_again", coord.sync_again)
+  js_set_bool(o, "fresh_requested", coord.fresh_requested)
+  o
+}
+
+///|
+#export_name("mc_store_build_create_card")
+pub fn mc_store_build_create_card(
+  draft : JsVal,
+  mutation_id : String,
+  now_iso : String,
+) -> JsVal {
+  let o = js_obj()
+  match
+    @client_store.build_create_card_op(
+      draft_from_js(draft),
+      mutation_id,
+      now_iso,
+    ) {
+    Ok((card, mutation)) => {
+      js_set_bool(o, "ok", true)
+      js_set_val(o, "card", card_to_js(card))
+      js_set_val(o, "mutation", mutation_to_js(mutation))
+    }
+    Err(error) => {
+      js_set_bool(o, "ok", false)
+      js_set_str(o, "error", error)
+    }
+  }
+  o
+}
+
+///|
+#export_name("mc_store_build_update_card")
+pub fn mc_store_build_update_card(
+  previous : JsVal,
+  draft : JsVal,
+  mutation_id : String,
+  now_iso : String,
+) -> JsVal {
+  let o = js_obj()
+  match
+    @client_store.build_update_card_op(
+      card_from_js(previous),
+      draft_from_js(draft),
+      mutation_id,
+      now_iso,
+    ) {
+    Ok(Some((card, mutation))) => {
+      js_set_bool(o, "ok", true)
+      js_set_bool(o, "changed", true)
+      js_set_val(o, "card", card_to_js(card))
+      js_set_val(o, "mutation", mutation_to_js(mutation))
+    }
+    Ok(None) => {
+      js_set_bool(o, "ok", true)
+      js_set_bool(o, "changed", false)
+    }
+    Err(error) => {
+      js_set_bool(o, "ok", false)
+      js_set_str(o, "error", error)
+    }
+  }
+  o
+}
+
+///|
+#export_name("mc_store_build_delete_cards")
+pub fn mc_store_build_delete_cards(
+  cards : JsVal,
+  uuids : JsVal,
+  mutation_ids : JsVal,
+  now_iso : String,
+) -> JsVal {
+  let (remaining, mutations) = @client_store.build_delete_cards_ops(
+    cards_from_js(cards),
+    js_values_to_str_array(uuids),
+    js_values_to_str_array(mutation_ids),
+    now_iso,
+  )
+  let o = js_obj()
+  js_set_val(o, "cards", cards_to_js(remaining))
+  js_set_val(o, "mutations", mutations_to_js(mutations))
+  o
+}
+
+///|
+#export_name("mc_store_build_rate_card")
+pub fn mc_store_build_rate_card(
+  card : JsVal,
+  rating : String,
+  mode : String,
+  review_id : String,
+  now_ms : Double,
+) -> JsVal {
+  let parsed_rating = match @types.parse_rating_name(rating) {
+    Some(r) => r
+    None => @types.Again
+  }
+  let parsed_mode = @types.parse_review_mode(mode)
+  let (updated, review) = @client_store.build_rate_card_op(
+    card_from_js(card),
+    parsed_rating,
+    parsed_mode,
+    review_id,
+    now_ms.to_int64(),
+  )
+  let o = js_obj()
+  js_set_val(o, "card", card_to_js(updated))
+  js_set_val(o, "review", review_to_js(review))
+  o
+}
+
+///|
+#export_name("mc_store_sync_request")
+pub fn mc_store_sync_request(coord : JsVal, fresh : Bool) -> JsVal {
+  let decision = @client_store.SyncCoordinator::request_sync(
+    coord_from_js(coord),
+    fresh,
+  )
+  let o = js_obj()
+  match decision {
+    @client_store.StartNow(next) => {
+      js_set_str(o, "action", "start_now")
+      js_set_val(o, "state", coord_to_js(next))
+    }
+    @client_store.WaitInFlight(next) => {
+      js_set_str(o, "action", "wait_in_flight")
+      js_set_val(o, "state", coord_to_js(next))
+    }
+  }
+  o
+}
+
+///|
+#export_name("mc_store_sync_finish")
+pub fn mc_store_sync_finish(
+  coord : JsVal,
+  online : Bool,
+  pending_count : Int32,
+) -> JsVal {
+  let decision = @client_store.SyncCoordinator::finish_sync(
+    coord_from_js(coord),
+    online,
+    pending_count,
+  )
+  let o = js_obj()
+  match decision {
+    @client_store.Done(next) => {
+      js_set_str(o, "action", "done")
+      js_set_val(o, "state", coord_to_js(next))
+    }
+    @client_store.RunAgain(next) => {
+      js_set_str(o, "action", "run_again")
+      js_set_val(o, "state", coord_to_js(next))
+    }
+  }
+  o
+}
+
+///|
+#export_name("mc_store_check_server_switch")
+pub fn mc_store_check_server_switch(
+  current_server : String,
+  target_server_raw : String,
+  pending_count : Int32,
+) -> JsVal {
+  let o = js_obj()
+  match
+    @client_store.check_server_switch(
+      current_server, target_server_raw, pending_count,
+    ) {
+    Ok(url) => {
+      js_set_bool(o, "ok", true)
+      js_set_str(o, "url", url)
+    }
+    Err(error) => {
+      js_set_bool(o, "ok", false)
+      js_set_str(o, "error", error)
+    }
+  }
+  o
+}
+
+///|
+#export_name("mc_store_check_account_switch")
+pub fn mc_store_check_account_switch(
+  current_username : JsVal,
+  incoming_username : String,
+  pending_count : Int32,
+) -> JsVal {
+  let current : String? = if js_is_str(current_username) {
+    Some(js_as_str(current_username))
+  } else {
+    None
+  }
+  let o = js_obj()
+  match
+    @client_store.check_account_switch(
+      current, incoming_username, pending_count,
+    ) {
+    Ok(clear_cache) => {
+      js_set_bool(o, "ok", true)
+      js_set_bool(o, "clear_cache", clear_cache)
+    }
+    Err(error) => {
+      js_set_bool(o, "ok", false)
+      js_set_str(o, "error", error)
+    }
+  }
+  o
+}
+
+///|
+#export_name("mc_store_check_chat_precondition")
+pub fn mc_store_check_chat_precondition(
+  online : Bool,
+  signed_in : Bool,
+  pending_count : Int32,
+  last_sync_error : JsVal,
+) -> JsVal {
+  let last_error : String? = if js_is_str(last_sync_error) {
+    Some(js_as_str(last_sync_error))
+  } else {
+    None
+  }
+  let o = js_obj()
+  match
+    @client_store.check_chat_precondition(
+      online, signed_in, pending_count, last_error,
+    ) {
+    @client_store.Proceed => js_set_str(o, "status", "proceed")
+    @client_store.NeedsSync => js_set_str(o, "status", "needs_sync")
+    @client_store.BlockedOffline => js_set_str(o, "status", "blocked_offline")
+    @client_store.BlockedError(message) => {
+      js_set_str(o, "status", "blocked_error")
+      js_set_str(o, "error", message)
+    }
+  }
+  o
+}
+
+///|
+#export_name("mc_store_api_endpoint")
+pub fn mc_store_api_endpoint(name : String, param : JsVal) -> JsVal {
+  let param_text = if js_is_str(param) { js_as_str(param) } else { "" }
+  match @client_store.api_endpoint(name, param=param_text) {
+    Some(spec) => {
+      let o = js_obj()
+      js_set_str(o, "http_method", spec.http_method)
+      js_set_str(o, "path", spec.path)
+      js_set_int(o, "timeout_sec", spec.timeout_sec)
+      js_set_bool(o, "expect_auth", spec.expect_auth)
+      o
+    }
+    None => js_null()
+  }
+}
+
+///|
+#export_name("mc_store_map_http_error")
+pub fn mc_store_map_http_error(
+  path : String,
+  status : Int32,
+  error_field : JsVal,
+) -> JsVal {
+  let error_text : String? = if js_is_str(error_field) {
+    Some(js_as_str(error_field))
+  } else {
+    None
+  }
+  let mapped = @client_store.map_http_error(path, status, error_text)
+  let o = js_obj()
+  match mapped {
+    @client_store.Unauthorized(message) => {
+      js_set_str(o, "kind", "unauthorized")
+      js_set_str(o, "message", message)
+    }
+    @client_store.ServerError(code, message) => {
+      js_set_str(o, "kind", "server_error")
+      js_set_int(o, "status", code)
+      js_set_str(o, "message", message)
+    }
+    @client_store.InvalidResponse(message) => {
+      js_set_str(o, "kind", "invalid_response")
+      js_set_str(o, "message", message)
+    }
+  }
+  o
+}
