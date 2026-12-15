@@ -82,6 +82,32 @@ fn setup_db(password_hash : String) -> @worker_runtime.SqlHandle {
 }
 
 ///|
+fn insert_oauth_code(
+  sql : @worker_runtime.SqlHandle,
+  code : String,
+  client_id : String,
+  redirect_uri : String,
+  challenge : String,
+  expires_at : String,
+) -> Unit {
+  let _ = @worker_runtime.sql_run(
+    sql,
+    "INSERT INTO oauth_codes (code, client_id, user_id, redirect_uri, code_challenge, code_challenge_method, scope, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [
+      @worker_runtime.Str(code),
+      @worker_runtime.Str(client_id),
+      @worker_runtime.Int(1),
+      @worker_runtime.Str(redirect_uri),
+      @worker_runtime.Str(challenge),
+      @worker_runtime.Str("S256"),
+      @worker_runtime.Str("cards:read cards:write"),
+      @worker_runtime.Str(expires_at),
+      @worker_runtime.Str("2026-01-01T00:00:00.000Z"),
+    ],
+  )
+}
+
+///|
 fn make_query(pairs : Array[(String, String)]) -> Map[String, String] {
   let m : Map[String, String] = Map([])
   for p in pairs {
@@ -537,6 +563,11 @@ async test "authorize page validation rendering and html escaping" {
     "text/html; charset=utf-8",
   )
   assert_eq(test_response_header(res, "access-control-allow-origin"), "*")
+  assert_eq(test_response_header(res, "x-frame-options"), "DENY")
+  assert_eq(
+    test_response_header(res, "content-security-policy"),
+    "frame-ancestors 'none'",
+  )
   let html = test_response_text(res).wait()
   assert_true(
     html.contains("Evil &lt;/title&gt;&lt;script&gt;alert(1)&lt;/script&gt;"),
@@ -953,6 +984,8 @@ async test "token rejects invalid pkce mismatch expired grant and bad requests" 
       form_encode([
         ("grant_type", "authorization_code"),
         ("code", code),
+        ("redirect_uri", redirect_uri),
+        ("client_id", client_id),
         ("code_verifier", wrong_verifier),
       ]),
     ),
@@ -977,6 +1010,8 @@ async test "token rejects invalid pkce mismatch expired grant and bad requests" 
       form_encode([
         ("grant_type", "authorization_code"),
         ("code", code),
+        ("redirect_uri", redirect_uri),
+        ("client_id", client_id),
         ("code_verifier", verifier),
       ]),
     ),
@@ -1060,6 +1095,8 @@ async test "token rejects invalid pkce mismatch expired grant and bad requests" 
       form_encode([
         ("grant_type", "authorization_code"),
         ("code", expired_code),
+        ("redirect_uri", redirect_uri),
+        ("client_id", client_id),
         ("code_verifier", verifier),
       ]),
     ),
@@ -1095,9 +1132,246 @@ async test "token rejects invalid pkce mismatch expired grant and bad requests" 
   ).unwrap()
   assert_eq(test_response_status(bad_login), 401)
   assert_eq(test_response_header(bad_login, "set-cookie"), "")
+  assert_eq(test_response_header(bad_login, "x-frame-options"), "DENY")
+  assert_eq(
+    test_response_header(bad_login, "content-security-policy"),
+    "frame-ancestors 'none'",
+  )
   assert_true(
     test_response_text(bad_login)
     .wait()
     .contains("Invalid username or password."),
+  )
+}
+
+///|
+async test "authorize post requires pkce s256 and token enforces binding and expiry" {
+  let pw_hash = @worker_auth.hash_password("s3cret")
+  let sql = setup_db(pw_hash)
+  let env = make_test_env()
+  let redirect_uri = "https://client.example/cb"
+  let client_id = register_client(sql, env, "Hardened Client", [redirect_uri])
+  let verifier = "hardened-verifier-0123456789012345678901234567890123"
+  let challenge = @worker_runtime.sha256_base64url(verifier)
+
+  let no_challenge = handle_oauth_request(
+    make_req(
+      "POST",
+      "/oauth/authorize",
+      Map([]),
+      make_query([("content-type", "application/x-www-form-urlencoded")]),
+      form_encode([
+        ("client_id", client_id),
+        ("redirect_uri", redirect_uri),
+        ("code_challenge_method", "S256"),
+        ("decision", "approve"),
+        ("username", "alice"),
+        ("password", "s3cret"),
+      ]),
+    ),
+    sql,
+    env,
+  ).unwrap()
+  assert_eq(test_response_status(no_challenge), 400)
+  assert_true(
+    test_response_text(no_challenge).wait().contains("missing code_challenge"),
+  )
+
+  let plain = handle_oauth_request(
+    make_req(
+      "POST",
+      "/oauth/authorize",
+      Map([]),
+      make_query([("content-type", "application/x-www-form-urlencoded")]),
+      form_encode([
+        ("client_id", client_id),
+        ("redirect_uri", redirect_uri),
+        ("code_challenge", challenge),
+        ("code_challenge_method", "plain"),
+        ("decision", "approve"),
+        ("username", "alice"),
+        ("password", "s3cret"),
+      ]),
+    ),
+    sql,
+    env,
+  ).unwrap()
+  assert_eq(test_response_status(plain), 400)
+  assert_eq(test_response_text(plain).wait(), "Only PKCE S256 is supported.")
+  assert_eq(
+    @worker_runtime.sql_first_json(
+      sql,
+      "SELECT code FROM oauth_codes LIMIT 1",
+      [],
+    ),
+    None,
+  )
+
+  let missing_client_code = @worker_runtime.random_hex(24)
+  insert_oauth_code(
+    sql, missing_client_code, client_id, redirect_uri, challenge, "2099-01-01T00:00:00.000Z",
+  )
+  let missing_client_res = handle_oauth_request(
+    make_req(
+      "POST",
+      "/oauth/token",
+      Map([]),
+      make_query([("content-type", "application/x-www-form-urlencoded")]),
+      form_encode([
+        ("grant_type", "authorization_code"),
+        ("code", missing_client_code),
+        ("redirect_uri", redirect_uri),
+        ("code_verifier", verifier),
+      ]),
+    ),
+    sql,
+    env,
+  ).unwrap()
+  assert_eq(test_response_status(missing_client_res), 400)
+  let missing_client_obj = parse_obj(
+    test_response_text(missing_client_res).wait(),
+  )
+  assert_eq(
+    @types.json_get_string(missing_client_obj, "error"),
+    Some("invalid_grant"),
+  )
+  assert_eq(
+    @types.json_get_string(missing_client_obj, "error_description"),
+    Some("client_id mismatch"),
+  )
+
+  let missing_redirect_code = @worker_runtime.random_hex(24)
+  insert_oauth_code(
+    sql, missing_redirect_code, client_id, redirect_uri, challenge, "2099-01-01T00:00:00.000Z",
+  )
+  let missing_redirect_res = handle_oauth_request(
+    make_req(
+      "POST",
+      "/oauth/token",
+      Map([]),
+      make_query([("content-type", "application/x-www-form-urlencoded")]),
+      form_encode([
+        ("grant_type", "authorization_code"),
+        ("code", missing_redirect_code),
+        ("client_id", client_id),
+        ("code_verifier", verifier),
+      ]),
+    ),
+    sql,
+    env,
+  ).unwrap()
+  assert_eq(test_response_status(missing_redirect_res), 400)
+  let missing_redirect_obj = parse_obj(
+    test_response_text(missing_redirect_res).wait(),
+  )
+  assert_eq(
+    @types.json_get_string(missing_redirect_obj, "error"),
+    Some("invalid_grant"),
+  )
+  assert_eq(
+    @types.json_get_string(missing_redirect_obj, "error_description"),
+    Some("redirect_uri mismatch"),
+  )
+
+  let mismatched_client_code = @worker_runtime.random_hex(24)
+  insert_oauth_code(
+    sql, mismatched_client_code, client_id, redirect_uri, challenge, "2099-01-01T00:00:00.000Z",
+  )
+  let mismatched_client_res = handle_oauth_request(
+    make_req(
+      "POST",
+      "/oauth/token",
+      Map([]),
+      make_query([("content-type", "application/x-www-form-urlencoded")]),
+      form_encode([
+        ("grant_type", "authorization_code"),
+        ("code", mismatched_client_code),
+        ("redirect_uri", redirect_uri),
+        ("client_id", "mc_client_other"),
+        ("code_verifier", verifier),
+      ]),
+    ),
+    sql,
+    env,
+  ).unwrap()
+  assert_eq(test_response_status(mismatched_client_res), 400)
+  let mismatched_client_obj = parse_obj(
+    test_response_text(mismatched_client_res).wait(),
+  )
+  assert_eq(
+    @types.json_get_string(mismatched_client_obj, "error"),
+    Some("invalid_grant"),
+  )
+  assert_eq(
+    @types.json_get_string(mismatched_client_obj, "error_description"),
+    Some("client_id mismatch"),
+  )
+
+  let mismatched_redirect_code = @worker_runtime.random_hex(24)
+  insert_oauth_code(
+    sql, mismatched_redirect_code, client_id, redirect_uri, challenge, "2099-01-01T00:00:00.000Z",
+  )
+  let mismatched_redirect_res = handle_oauth_request(
+    make_req(
+      "POST",
+      "/oauth/token",
+      Map([]),
+      make_query([("content-type", "application/x-www-form-urlencoded")]),
+      form_encode([
+        ("grant_type", "authorization_code"),
+        ("code", mismatched_redirect_code),
+        ("redirect_uri", "https://evil.example/cb"),
+        ("client_id", client_id),
+        ("code_verifier", verifier),
+      ]),
+    ),
+    sql,
+    env,
+  ).unwrap()
+  assert_eq(test_response_status(mismatched_redirect_res), 400)
+  let mismatched_redirect_obj = parse_obj(
+    test_response_text(mismatched_redirect_res).wait(),
+  )
+  assert_eq(
+    @types.json_get_string(mismatched_redirect_obj, "error"),
+    Some("invalid_grant"),
+  )
+  assert_eq(
+    @types.json_get_string(mismatched_redirect_obj, "error_description"),
+    Some("redirect_uri mismatch"),
+  )
+
+  let corrupt_expiry_code = @worker_runtime.random_hex(24)
+  insert_oauth_code(
+    sql, corrupt_expiry_code, client_id, redirect_uri, challenge, "not-a-timestamp",
+  )
+  let corrupt_expiry_res = handle_oauth_request(
+    make_req(
+      "POST",
+      "/oauth/token",
+      Map([]),
+      make_query([("content-type", "application/x-www-form-urlencoded")]),
+      form_encode([
+        ("grant_type", "authorization_code"),
+        ("code", corrupt_expiry_code),
+        ("redirect_uri", redirect_uri),
+        ("client_id", client_id),
+        ("code_verifier", verifier),
+      ]),
+    ),
+    sql,
+    env,
+  ).unwrap()
+  assert_eq(test_response_status(corrupt_expiry_res), 400)
+  let corrupt_expiry_obj = parse_obj(
+    test_response_text(corrupt_expiry_res).wait(),
+  )
+  assert_eq(
+    @types.json_get_string(corrupt_expiry_obj, "error"),
+    Some("invalid_grant"),
+  )
+  assert_eq(
+    @types.json_get_string(corrupt_expiry_obj, "error_description"),
+    Some("Authorization code expired"),
   )
 }

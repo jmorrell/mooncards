@@ -16,7 +16,7 @@ pub const SESSION_TTL_SECONDS : Int64 = 7_776_000
 
 pub async fn authenticate_request(@worker_runtime.SqlHandle, @worker_runtime.EnvHandle, @worker_runtime.HttpRequest) -> AuthUser?
 
-pub fn build_clear_cookie_header() -> (String, String)
+pub fn build_clear_cookie_header(is_https? : Bool) -> (String, String)
 
 pub fn build_session_cookie_header(@worker_runtime.HttpRequest, String) -> (String, String)
 

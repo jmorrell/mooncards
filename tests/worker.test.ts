@@ -233,6 +233,7 @@ describe('MoonBit Worker HTTP (direct handle_do_request)', () => {
       });
       expect(logout.status).toBe(200);
       expect(logout.headers.get('set-cookie')).toContain('mooncards_session=;');
+      expect(logout.headers.get('set-cookie')).toContain('; Secure');
 
       const wrongLogin = await request('/api/auth/login', {
         method: 'POST',
@@ -804,6 +805,10 @@ describe('MoonBit Worker HTTP (direct handle_do_request)', () => {
       );
       expect(authorizeGet.status).toBe(200);
       expect(authorizeGet.headers.get('content-type')).toContain('text/html');
+      expect(authorizeGet.headers.get('x-frame-options')).toBe('DENY');
+      expect(authorizeGet.headers.get('content-security-policy')).toBe(
+        "frame-ancestors 'none'",
+      );
       expect(await authorizeGet.text()).toContain('Claude Connector');
 
       const form = new URLSearchParams({
@@ -876,6 +881,164 @@ describe('MoonBit Worker HTTP (direct handle_do_request)', () => {
         jsonrpc: '2.0',
         result: { serverInfo: { name: 'moon-cards', version: '1.0.0' } },
       });
+    } finally {
+      sql.close();
+    }
+  });
+
+  it('hardens OAuth authorize PKCE checks and token client/redirect/expiry binding', async () => {
+    const { sql, request } = createHarness();
+    try {
+      await setupAccount(request);
+      const redirectUri = 'https://client.example/cb';
+      const registerRes = await request('/oauth/register', {
+        method: 'POST',
+        body: { client_name: 'Hardened Client', redirect_uris: [redirectUri] },
+      });
+      expect(registerRes.status).toBe(201);
+      const { client_id: clientId } = (await registerRes.json()) as { client_id: string };
+
+      const authorizeQuery = new URLSearchParams({
+        response_type: 'code',
+        client_id: clientId,
+        redirect_uri: redirectUri,
+        code_challenge: 'abc123_-',
+        code_challenge_method: 'S256',
+      }).toString();
+      const page = await request(`/oauth/authorize?${authorizeQuery}`);
+      expect(page.status).toBe(200);
+      expect(page.headers.get('x-frame-options')).toBe('DENY');
+      expect(page.headers.get('content-security-policy')).toBe("frame-ancestors 'none'");
+
+      const authorizePost = (params: Record<string, string>) =>
+        request('/oauth/authorize', {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            client_id: clientId,
+            redirect_uri: redirectUri,
+            decision: 'approve',
+            username: 'alice',
+            password: 'secret1',
+            ...params,
+          }).toString(),
+        });
+
+      const noChallenge = await authorizePost({ code_challenge_method: 'S256' });
+      expect(noChallenge.status).toBe(400);
+      const plain = await authorizePost({
+        code_challenge: 'abc123',
+        code_challenge_method: 'plain',
+      });
+      expect(plain.status).toBe(400);
+
+      const verifier = 'hardened-verifier-0123456789abcdefghijklmnopqrstuvwxyz';
+      const challenge = createHash('sha256').update(verifier).digest('base64url');
+      const approved = await authorizePost({
+        code_challenge: challenge,
+        code_challenge_method: 'S256',
+      });
+      expect(approved.status).toBe(302);
+      const code = new URL(approved.headers.get('location')!).searchParams.get('code')!;
+      expect(code).toBeTruthy();
+
+      const postToken = (body: URLSearchParams) =>
+        request('/oauth/token', {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body: body.toString(),
+        });
+
+      const missingClient = await postToken(
+        new URLSearchParams({
+          grant_type: 'authorization_code',
+          code,
+          redirect_uri: redirectUri,
+          code_verifier: verifier,
+        }),
+      );
+      expect(missingClient.status).toBe(400);
+      expect(await missingClient.json()).toMatchObject({ error: 'invalid_grant' });
+
+      const seedCode = (value: string, expiresAt = '2099-01-01T00:00:00.000Z') => {
+        sql.rawRun(
+          `INSERT INTO oauth_codes (code, client_id, user_id, redirect_uri, code_challenge, code_challenge_method, scope, expires_at, created_at)
+           VALUES (?, ?, 1, ?, ?, 'S256', 'cards:read cards:write', ?, '2026-01-01T00:00:00.000Z')`,
+          value,
+          clientId,
+          redirectUri,
+          challenge,
+          expiresAt,
+        );
+      };
+
+      const missingRedirectCode = 'code_missing_redirect';
+      seedCode(missingRedirectCode);
+      const missingRedirect = await postToken(
+        new URLSearchParams({
+          grant_type: 'authorization_code',
+          code: missingRedirectCode,
+          client_id: clientId,
+          code_verifier: verifier,
+        }),
+      );
+      expect(missingRedirect.status).toBe(400);
+      expect(await missingRedirect.json()).toMatchObject({ error: 'invalid_grant' });
+
+      const wrongClientCode = 'code_wrong_client';
+      seedCode(wrongClientCode);
+      const wrongClient = await postToken(
+        new URLSearchParams({
+          grant_type: 'authorization_code',
+          code: wrongClientCode,
+          client_id: 'mc_client_other',
+          redirect_uri: redirectUri,
+          code_verifier: verifier,
+        }),
+      );
+      expect(wrongClient.status).toBe(400);
+      expect(await wrongClient.json()).toMatchObject({ error: 'invalid_grant' });
+
+      const wrongRedirectCode = 'code_wrong_redirect';
+      seedCode(wrongRedirectCode);
+      const wrongRedirect = await postToken(
+        new URLSearchParams({
+          grant_type: 'authorization_code',
+          code: wrongRedirectCode,
+          client_id: clientId,
+          redirect_uri: 'https://evil.example/cb',
+          code_verifier: verifier,
+        }),
+      );
+      expect(wrongRedirect.status).toBe(400);
+      expect(await wrongRedirect.json()).toMatchObject({ error: 'invalid_grant' });
+
+      const corruptExpiryCode = 'code_corrupt_expiry';
+      seedCode(corruptExpiryCode, 'not-a-timestamp');
+      const corruptExpiry = await postToken(
+        new URLSearchParams({
+          grant_type: 'authorization_code',
+          code: corruptExpiryCode,
+          client_id: clientId,
+          redirect_uri: redirectUri,
+          code_verifier: verifier,
+        }),
+      );
+      expect(corruptExpiry.status).toBe(400);
+      expect(await corruptExpiry.json()).toMatchObject({ error: 'invalid_grant' });
+
+      const validCode = 'code_valid_final';
+      seedCode(validCode);
+      const valid = await postToken(
+        new URLSearchParams({
+          grant_type: 'authorization_code',
+          code: validCode,
+          client_id: clientId,
+          redirect_uri: redirectUri,
+          code_verifier: verifier,
+        }),
+      );
+      expect(valid.status).toBe(200);
     } finally {
       sql.close();
     }

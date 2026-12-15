@@ -498,6 +498,14 @@ fn oauth_text_error(
 }
 
 ///|
+fn authorize_html_headers() -> Array[(String, String)] {
+  cors_headers([
+    ("X-Frame-Options", "DENY"),
+    ("Content-Security-Policy", "frame-ancestors 'none'"),
+  ])
+}
+
+///|
 fn protected_resource_metadata(
   origin : String,
 ) -> @worker_runtime.ResponseHandle {
@@ -679,7 +687,7 @@ async fn handle_authorize_get(
     logged_in_username,
     error: None,
   })
-  @worker_runtime.html_response(200, html, headers=cors_headers([]))
+  @worker_runtime.html_response(200, html, headers=authorize_html_headers())
 }
 
 ///|
@@ -718,6 +726,14 @@ async fn handle_authorize_post(
   let allowed_uris = parse_redirect_uris(allowed_raw)
   if !allowed_uris.contains(redirect_uri) {
     return oauth_text_error(400, "Invalid redirect_uri.")
+  }
+  if code_challenge.length() == 0 {
+    return oauth_text_error(
+      400, "Invalid OAuth authorization request (missing code_challenge).",
+    )
+  }
+  if code_challenge_method != "S256" {
+    return oauth_text_error(400, "Only PKCE S256 is supported.")
   }
   if decision == "deny" {
     let params : Array[(String, String)] = [("error", "access_denied")]
@@ -783,7 +799,7 @@ async fn handle_authorize_post(
           return @worker_runtime.html_response(
             401,
             html,
-            headers=cors_headers([]),
+            headers=authorize_html_headers(),
           )
         }
       }
@@ -917,7 +933,7 @@ async fn handle_token(
   }
   let expired = match @types.parse_iso8601_ms(expires_at) {
     Some(exp) => exp < @worker_runtime.now_ms()
-    None => false
+    None => true
   }
   if expired {
     return oauth_json_error(
@@ -926,10 +942,10 @@ async fn handle_token(
       Some("Authorization code expired"),
     )
   }
-  if client_id.length() > 0 && client_id != row_client_id {
+  if client_id.length() == 0 || client_id != row_client_id {
     return oauth_json_error(400, "invalid_grant", Some("client_id mismatch"))
   }
-  if redirect_uri.length() > 0 && redirect_uri != row_redirect_uri {
+  if redirect_uri.length() == 0 || redirect_uri != row_redirect_uri {
     return oauth_json_error(400, "invalid_grant", Some("redirect_uri mismatch"))
   }
   let computed_challenge = @worker_runtime.sha256_base64url(code_verifier)

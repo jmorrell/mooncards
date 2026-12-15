@@ -303,8 +303,12 @@ async fn auth_login_response(
 }
 
 ///|
-fn auth_logout_response() -> @worker_runtime.ResponseHandle {
-  let cookie = @worker_auth.build_clear_cookie_header()
+fn auth_logout_response(
+  req : @worker_runtime.HttpRequest,
+) -> @worker_runtime.ResponseHandle {
+  let cookie = @worker_auth.build_clear_cookie_header(
+    is_https=req.protocol == "https:",
+  )
   @worker_runtime.json_response(
     200,
     json_object([("ok", Json::boolean(true))]),
@@ -687,7 +691,7 @@ pub async fn handle_api_request(
     return auth_login_response(req, sql, env)
   }
   if http_method == "POST" && path == "/api/auth/logout" {
-    return auth_logout_response()
+    return auth_logout_response(req)
   }
   // --- Authenticated middleware for everything else under /api ---
   let user = match @worker_auth.authenticate_request(sql, env, req) {
