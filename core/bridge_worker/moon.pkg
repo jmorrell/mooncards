@@ -1,6 +1,14 @@
 #cfg(target="js")
 import {
   "jmorrell/mooncards_core/bridge",
+  "jmorrell/mooncards_core/types",
+  "jmorrell/mooncards_core/worker_runtime",
+  "jmorrell/mooncards_core/worker_db",
+  "jmorrell/mooncards_core/worker_api",
+  "jmorrell/mooncards_core/worker_mcp",
+  "jmorrell/mooncards_core/worker_oauth",
+  "jmorrell/mooncards_core/worker_chat",
+  "moonbitlang/core/async/js_async",
 }
 
 pkgtype(kind: "foreign_library")
