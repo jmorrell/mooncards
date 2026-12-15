@@ -3,6 +3,9 @@
   import {
     computeStudyStats,
     practiceBuildSession,
+    storeCheckChatPrecondition,
+    storeSyncFinish,
+    storeSyncRequest,
     type CardRecord,
     type CardStyle,
     type DailyActivity,
@@ -10,6 +13,7 @@
     type RatingName,
     type ReviewMode,
     type StudySession,
+    type SyncCoordinatorState,
     type UserProfile,
   } from '../shared/core.js';
   import { api, ApiError } from './lib/api.js';
@@ -135,27 +139,47 @@
     applyLocalSnapshot(snap);
   }
 
+  function syncCoordinatorState(): SyncCoordinatorState {
+    return {
+      in_flight: syncInFlight,
+      sync_again: syncAgain,
+      fresh_requested: freshRequested,
+    };
+  }
+
+  function applySyncCoordinator(state: SyncCoordinatorState): void {
+    syncInFlight = state.in_flight;
+    syncAgain = state.sync_again;
+    freshRequested = state.fresh_requested;
+  }
+
   function requestSync(fresh = false): Promise<boolean> {
     if (!online || !authenticated) return Promise.resolve(false);
-    if (syncInFlight) {
-      syncAgain = true;
-      if (fresh) freshRequested = true;
+    const start = storeSyncRequest(syncCoordinatorState(), fresh);
+    applySyncCoordinator(start.state);
+    if (start.action === 'wait_in_flight') {
       return activeSync ?? Promise.resolve(false);
     }
-    syncInFlight = true;
     syncing = true;
     activeSync = (async () => {
       let ok = true;
       try {
-        do {
-          syncAgain = false;
-          const useFresh = freshRequested || fresh;
+        let keepRunning = true;
+        while (keepRunning) {
+          const useFresh = freshRequested;
           freshRequested = false;
-          fresh = false;
           const snap = await syncWithServer(useFresh);
           applyLocalSnapshot(snap);
           lastSyncError = null;
-        } while (syncAgain && online && authenticated);
+          const finish = storeSyncFinish(
+            syncCoordinatorState(),
+            online,
+            snap.pendingCount,
+          );
+          applySyncCoordinator(finish.state);
+          keepRunning =
+            finish.action === 'run_again' && online && authenticated;
+        }
       } catch (err) {
         ok = false;
         lastSyncError = err;
@@ -164,7 +188,8 @@
           user = null;
         }
       } finally {
-        syncInFlight = false;
+        const done = storeSyncFinish(syncCoordinatorState(), false, 0);
+        applySyncCoordinator(done.state);
         syncing = false;
         activeSync = null;
       }
@@ -407,8 +432,76 @@
     editingCard = null;
   }
 
+  function lastSyncErrorText(): string | null {
+    if (lastSyncError instanceof Error && lastSyncError.message) {
+      return lastSyncError.message;
+    }
+    if (typeof lastSyncError === 'string' && lastSyncError) {
+      return lastSyncError;
+    }
+    return null;
+  }
+
+  async function ensureChatReady(): Promise<string | null> {
+    const guard = storeCheckChatPrecondition(
+      online,
+      authenticated,
+      pendingCount,
+      lastSyncErrorText(),
+    );
+    if (guard.status === 'proceed') return null;
+    if (guard.status === 'blocked_offline') {
+      return 'Connect to the internet to ask AI about this card.';
+    }
+    if (guard.status === 'blocked_error') {
+      return guard.error ?? 'Chat is unavailable right now.';
+    }
+    await requestSync(true);
+    const next = storeCheckChatPrecondition(
+      online,
+      authenticated,
+      pendingCount,
+      lastSyncErrorText(),
+    );
+    if (next.status === 'proceed') return null;
+    if (next.status === 'blocked_offline') {
+      return 'Connect to the internet to ask AI about this card.';
+    }
+    if (next.status === 'blocked_error') {
+      return next.error ?? 'Chat is unavailable right now.';
+    }
+    return (
+      lastSyncErrorText() ??
+      'Sync your changes before asking AI about this card.'
+    );
+  }
+
   function handleAskCard(card: CardRecord): void {
-    chatCard = card;
+    const guard = storeCheckChatPrecondition(
+      online,
+      authenticated,
+      pendingCount,
+      lastSyncErrorText(),
+    );
+    if (guard.status === 'proceed') {
+      chatCard = card;
+      return;
+    }
+    if (guard.status === 'blocked_offline') {
+      showToast('Connect to the internet to ask AI about this card.', 'error');
+      return;
+    }
+    if (guard.status === 'blocked_error') {
+      showToast(guard.error ?? 'Chat is unavailable right now.', 'error');
+      return;
+    }
+    void ensureChatReady().then((message) => {
+      if (message) {
+        showToast(message, 'error');
+        return;
+      }
+      chatCard = card;
+    });
   }
 
   function handleTabChange(tab: TabId): void {
@@ -613,6 +706,7 @@
         <CardChatSheet
           card={activeChatCard}
           {online}
+          ensureChatReady={ensureChatReady}
           onClose={() => {
             chatCard = null;
           }}
