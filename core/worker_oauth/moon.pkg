@@ -1,0 +1,22 @@
+#cfg(target="js")
+import {
+  "jmorrell/mooncards_core/types",
+  "jmorrell/mooncards_core/worker_auth",
+  "jmorrell/mooncards_core/worker_runtime",
+  "moonbitlang/core/json",
+}
+
+#cfg(target="js")
+import {
+  "jmorrell/mooncards_core/types",
+  "jmorrell/mooncards_core/worker_auth",
+  "jmorrell/mooncards_core/worker_db",
+  "jmorrell/mooncards_core/worker_runtime",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/js_async",
+  "moonbitlang/core/json",
+} for "wbtest"
+
+options(
+  targets: { "oauth.mbt": [ "js" ], "worker_oauth_wbtest.mbt": [ "js" ] },
+)
