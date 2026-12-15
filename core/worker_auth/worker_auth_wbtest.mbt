@@ -210,6 +210,17 @@ test "session cookie headers" {
       "Set-Cookie", "mooncards_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0",
     ),
   )
+  assert_eq(
+    build_clear_cookie_header(is_https=false),
+    (
+      "Set-Cookie", "mooncards_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0",
+    ),
+  )
+  let (clear_key, clear_https) = build_clear_cookie_header(is_https=true)
+  assert_eq(clear_key, "Set-Cookie")
+  assert_true(clear_https.contains("; Secure"))
+  let (_, clear_plain) = build_clear_cookie_header(is_https=false)
+  assert_false(clear_plain.contains("; Secure"))
   assert_eq(SESSION_COOKIE, "mooncards_session")
   assert_eq(SESSION_TTL_SECONDS, 7_776_000L)
   assert_eq(PBKDF2_ITERATIONS, 100_000)

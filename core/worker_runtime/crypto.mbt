@@ -29,6 +29,13 @@ extern "js" fn timing_safe_equal_raw(a : String, b : String) -> Bool =
   #|   const enc = new TextEncoder();
   #|   const x = enc.encode(a);
   #|   const y = enc.encode(b);
+  #|   if (
+  #|     typeof crypto !== 'undefined' &&
+  #|     typeof crypto?.subtle?.timingSafeEqual === 'function' &&
+  #|     x.length === y.length
+  #|   ) {
+  #|     return crypto.subtle.timingSafeEqual(x, y);
+  #|   }
   #|   let diff = x.length ^ y.length;
   #|   const n = Math.max(x.length, y.length);
   #|   for (let i = 0; i < n; i++) {

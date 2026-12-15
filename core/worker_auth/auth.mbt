@@ -173,9 +173,11 @@ pub fn build_session_cookie_header(
 }
 
 ///|
-pub fn build_clear_cookie_header() -> (String, String) {
+pub fn build_clear_cookie_header(is_https~ : Bool = false) -> (String, String) {
+  let secure_suffix = if is_https { "; Secure" } else { "" }
   (
-    "Set-Cookie", "mooncards_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0",
+    "Set-Cookie",
+    "mooncards_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0\{secure_suffix}",
   )
 }
 
