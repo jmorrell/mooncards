@@ -1,0 +1,69 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "jmorrell/mooncards_core/worker_auth"
+
+import {
+  "jmorrell/mooncards_core/types",
+  "jmorrell/mooncards_core/worker_runtime",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub const PBKDF2_ITERATIONS : Int32 = 100_000
+
+pub const SESSION_COOKIE : String = "mooncards_session"
+
+pub const SESSION_TTL_SECONDS : Int64 = 7_776_000
+
+pub async fn authenticate_request(@worker_runtime.SqlHandle, @worker_runtime.EnvHandle, @worker_runtime.HttpRequest) -> AuthUser?
+
+pub fn build_clear_cookie_header() -> (String, String)
+
+pub fn build_session_cookie_header(@worker_runtime.HttpRequest, String) -> (String, String)
+
+pub async fn create_session_token(@worker_runtime.SqlHandle, @worker_runtime.EnvHandle, Int32) -> String
+
+pub fn fetch_primary_user(@worker_runtime.SqlHandle) -> (Int32, String, @types.CardStyle, String)?
+
+pub fn fetch_user_by_id(@worker_runtime.SqlHandle, Int32) -> (Int32, String, @types.CardStyle, String)?
+
+pub fn get_signing_secret(@worker_runtime.SqlHandle, @worker_runtime.EnvHandle) -> String
+
+pub async fn hash_password(String) -> String
+
+pub async fn mint_api_key(@worker_runtime.SqlHandle, Int32, String) -> MintedKey
+
+pub async fn verify_password(String, String) -> Bool
+
+pub async fn verify_session_token(@worker_runtime.SqlHandle, @worker_runtime.EnvHandle, String) -> Int32?
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum AuthMethod {
+  Session
+  ApiKey
+  EnvKey
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct AuthUser {
+  id : Int32
+  username : String
+  card_style : @types.CardStyle
+  speech_lang : String
+  auth_method : AuthMethod
+}
+pub fn AuthUser::to_profile(Self) -> @types.UserProfile
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MintedKey {
+  plaintext : String
+  id : Int32
+  lookup : String
+  created_at : String
+}
+
+// Type aliases
+
+// Traits
