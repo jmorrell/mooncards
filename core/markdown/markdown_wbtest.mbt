@@ -67,14 +67,20 @@ test "links, images, and unsafe URL rejection" {
   assert_eq(parse_markdown("[OpenAI](https://openai.com)").blocks, [
     Paragraph([Link(label=[Text("OpenAI")], url="https://openai.com")]),
   ])
+  assert_eq(parse_markdown("[secure](http://example.com)").blocks, [
+    Paragraph([Link(label=[Text("secure")], url="http://example.com")]),
+  ])
   assert_eq(parse_markdown("[local](/cards/1)").blocks, [
-    Paragraph([Link(label=[Text("local")], url="/cards/1")]),
+    Paragraph([Text("local")]),
   ])
   assert_eq(parse_markdown("[mail](mailto:help@example.com)").blocks, [
-    Paragraph([Link(label=[Text("mail")], url="mailto:help@example.com")]),
+    Paragraph([Text("mail")]),
   ])
   assert_eq(parse_markdown("![diagram](https://example.com/a.png)").blocks, [
     Paragraph([Image(alt="diagram", url="https://example.com/a.png")]),
+  ])
+  assert_eq(parse_markdown("![local](/pic.png)").blocks, [
+    Paragraph([Text("local")]),
   ])
   assert_eq(parse_markdown("[bad](javascript:alert(1))").blocks, [
     Paragraph([Text("bad")]),
@@ -98,22 +104,37 @@ test "links, images, and unsafe URL rejection" {
 }
 
 ///|
-test "sanitize_url allows only safe schemes and relative paths" {
+test "sanitize_url allows only http and https URLs" {
   assert_eq(
     sanitize_url("https://example.com/a"),
     Some("https://example.com/a"),
   )
+  assert_eq(sanitize_url("http://example.com"), Some("http://example.com"))
   assert_eq(sanitize_url("HTTP://example.com"), Some("HTTP://example.com"))
-  assert_eq(sanitize_url("mailto:a@b.com"), Some("mailto:a@b.com"))
-  assert_eq(sanitize_url("  /relative/path \t"), Some("/relative/path"))
   assert_eq(sanitize_url("\t https://ok.test \n"), Some("https://ok.test"))
   assert_eq(sanitize_url("javascript:alert(1)"), None)
+  assert_eq(sanitize_url("java\tscript:alert(1)"), None)
   assert_eq(sanitize_url("  JaVaScRiPt:foo"), None)
+  assert_eq(sanitize_url("data:text/html,<script>"), None)
   assert_eq(sanitize_url("data:text/html,hi"), None)
   assert_eq(sanitize_url("vbscript:msgbox(1)"), None)
+  assert_eq(sanitize_url("mailto:test@example.com"), None)
+  assert_eq(sanitize_url("mailto:a@b.com"), None)
+  assert_eq(sanitize_url("/relative/path"), None)
+  assert_eq(sanitize_url("  /relative/path \t"), None)
+  assert_eq(sanitize_url("/\\evil.com"), None)
+  assert_eq(sanitize_url("//evil.com"), None)
   assert_eq(sanitize_url("//evil.example/x"), None)
+  assert_eq(sanitize_url("https:///bad"), None)
+  assert_eq(sanitize_url("https://\\evil"), None)
+  assert_eq(sanitize_url("https://?x"), None)
+  assert_eq(sanitize_url("https://#x"), None)
+  assert_eq(sanitize_url("https://example.com/a b"), None)
   assert_eq(sanitize_url("ftp://example.com"), None)
+  assert_eq(sanitize_url("file:///etc/passwd"), None)
+  assert_eq(sanitize_url("blob:https://example.com/x"), None)
   assert_eq(sanitize_url("   "), None)
+  assert_eq(sanitize_url(""), None)
   assert_eq(sanitize_url("https://"), None)
 }
 
