@@ -1,0 +1,14 @@
+#cfg(target="js")
+import {
+  "jmorrell/mooncards_core/bridge",
+}
+
+pkgtype(kind: "foreign_library")
+
+options(
+  targets: {
+    "bridge_worker.mbt": [ "js" ],
+    "bridge_worker_wbtest.mbt": [ "js" ],
+  },
+  link: { "js": { "format": "esm" } },
+)

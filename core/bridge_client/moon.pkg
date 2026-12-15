@@ -1,0 +1,20 @@
+#cfg(target="js")
+import {
+  "jmorrell/mooncards_core/types",
+  "jmorrell/mooncards_core/fsrs",
+  "jmorrell/mooncards_core/starter",
+  "jmorrell/mooncards_core/choices",
+  "jmorrell/mooncards_core/practice",
+  "jmorrell/mooncards_core/sync",
+}
+
+pkgtype(kind: "foreign_library")
+
+options(
+  targets: {
+    "js_ffi.mbt": [ "js" ],
+    "bridge_client.mbt": [ "js" ],
+    "bridge_client_wbtest.mbt": [ "js" ],
+  },
+  link: { "js": { "format": "esm" } },
+)

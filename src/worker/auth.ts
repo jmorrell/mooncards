@@ -5,7 +5,7 @@ import {
   workerParseApiKeyLookup,
   workerParsePbkdf2,
   workerValidateSessionPayload,
-} from '../shared/core.js';
+} from '../shared/worker-core.js';
 import type { AuthUser, DoEnv } from './env.js';
 import type { SqlStore } from './sql.js';
 

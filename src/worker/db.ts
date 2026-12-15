@@ -24,7 +24,7 @@ import {
   type UserProfile,
   type ValidatedCardCreate,
   type ValidatedCardPatch,
-} from '../shared/core.js';
+} from '../shared/worker-core.js';
 import type { SqlStore } from './sql.js';
 
 interface CardRow {

@@ -15,7 +15,7 @@ import {
   selectDueCards,
   updateCard,
 } from './db.js';
-import { computeTagSummaries, normalizeTags } from '../shared/core.js';
+import { computeTagSummaries, normalizeTags } from '../shared/worker-core.js';
 import type { AuthUser, DoEnv } from './env.js';
 import type { SqlStore } from './sql.js';
 

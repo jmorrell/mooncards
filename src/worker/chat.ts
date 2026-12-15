@@ -11,7 +11,7 @@ import {
   type ChatSource,
   type ParsedAiCompletion,
   type ParsedToolCall,
-} from '../shared/core.js';
+} from '../shared/worker-core.js';
 import { createCard, deleteCard, getCardByUuid, listCards, updateCard } from './db.js';
 import type { DoEnv } from './env.js';
 
