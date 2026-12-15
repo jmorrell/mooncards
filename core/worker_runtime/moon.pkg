@@ -1,0 +1,23 @@
+#cfg(target="js")
+import {
+  "moonbitlang/core/async/js_async",
+  "moonbitlang/core/json",
+}
+
+#cfg(target="js")
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/js_async",
+  "moonbitlang/core/json",
+} for "wbtest"
+
+options(
+  targets: {
+    "js_host.mbt": [ "js" ],
+    "http.mbt": [ "js" ],
+    "sql.mbt": [ "js" ],
+    "crypto.mbt": [ "js" ],
+    "ai.mbt": [ "js" ],
+    "worker_runtime_wbtest.mbt": [ "js" ],
+  },
+)
