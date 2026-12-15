@@ -1,0 +1,51 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "jmorrell/mooncards_core/markdown"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn parse_markdown(String) -> MarkdownDoc
+
+pub fn sanitize_url(String) -> String?
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum BlockNode {
+  Paragraph(Array[InlineNode])
+  Heading(level~ : Int32, children~ : Array[InlineNode])
+  CodeBlock(lang~ : String?, code~ : String)
+  Blockquote(Array[BlockNode])
+  BulletList(Array[Array[InlineNode]])
+  OrderedList(start~ : Int32, items~ : Array[Array[InlineNode]])
+  Table(headers~ : Array[Array[InlineNode]], rows~ : Array[Array[Array[InlineNode]]])
+  HorizontalRule
+}
+pub fn BlockNode::to_wire_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) enum InlineNode {
+  Text(String)
+  Strong(Array[InlineNode])
+  Em(Array[InlineNode])
+  Strike(Array[InlineNode])
+  Code(String)
+  Link(label~ : Array[InlineNode], url~ : String)
+  Image(alt~ : String, url~ : String)
+  LineBreak
+}
+pub fn InlineNode::to_wire_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MarkdownDoc {
+  blocks : Array[BlockNode]
+}
+pub fn MarkdownDoc::to_wire_json(Self) -> @json.Json
+
+// Type aliases
+
+// Traits
