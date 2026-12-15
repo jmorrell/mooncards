@@ -1,0 +1,106 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "jmorrell/mooncards_core/worker_db"
+
+import {
+  "jmorrell/mooncards_core/sync",
+  "jmorrell/mooncards_core/types",
+  "jmorrell/mooncards_core/worker_logic",
+  "jmorrell/mooncards_core/worker_runtime",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub const SCHEMA_SQL : String = "-- Moon Cards SQLite schema (lives inside the SQLite Durable Object)\n\nCREATE TABLE IF NOT EXISTS app_config (\n  key TEXT PRIMARY KEY,\n  value TEXT NOT NULL\n);\n\nCREATE TABLE IF NOT EXISTS users (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  username TEXT NOT NULL UNIQUE,\n  password_hash TEXT NOT NULL,\n  card_style TEXT NOT NULL DEFAULT 'sans',\n  speech_lang TEXT NOT NULL DEFAULT 'es-MX',\n  created_at TEXT NOT NULL,\n  last_login TEXT\n);\n\nCREATE TABLE IF NOT EXISTS api_keys (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  name TEXT NOT NULL,\n  lookup TEXT NOT NULL UNIQUE,\n  key_hash TEXT NOT NULL,\n  created_at TEXT NOT NULL,\n  last_used_at TEXT\n);\n\nCREATE INDEX IF NOT EXISTS idx_api_keys_user ON api_keys(user_id);\nCREATE INDEX IF NOT EXISTS idx_api_keys_lookup ON api_keys(lookup);\n\nCREATE TABLE IF NOT EXISTS cards (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  card_uuid TEXT NOT NULL,\n  front TEXT NOT NULL,\n  back TEXT NOT NULL,\n  context TEXT,\n  fsrs_state INTEGER NOT NULL DEFAULT 0,\n  stability REAL NOT NULL DEFAULT 0,\n  difficulty REAL NOT NULL DEFAULT 0,\n  elapsed_days INTEGER NOT NULL DEFAULT 0,\n  scheduled_days INTEGER NOT NULL DEFAULT 0,\n  learning_steps INTEGER NOT NULL DEFAULT 0,\n  reps INTEGER NOT NULL DEFAULT 0,\n  lapses INTEGER NOT NULL DEFAULT 0,\n  last_reviewed TEXT,\n  next_due TEXT,\n  times_reviewed INTEGER NOT NULL DEFAULT 0,\n  last_rating TEXT,\n  flagged INTEGER NOT NULL DEFAULT 0,\n  deleted_at TEXT,\n  created_at TEXT NOT NULL,\n  updated_at TEXT NOT NULL,\n  UNIQUE(user_id, card_uuid)\n);\n\nCREATE INDEX IF NOT EXISTS idx_cards_user_due ON cards(user_id, deleted_at, next_due);\nCREATE INDEX IF NOT EXISTS idx_cards_user_uuid ON cards(user_id, card_uuid);\nCREATE INDEX IF NOT EXISTS idx_cards_user_updated ON cards(user_id, updated_at);\n\nCREATE TABLE IF NOT EXISTS tags (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  name TEXT NOT NULL,\n  UNIQUE(user_id, name)\n);\n\nCREATE INDEX IF NOT EXISTS idx_tags_user ON tags(user_id);\n\nCREATE TABLE IF NOT EXISTS card_tags (\n  card_id INTEGER NOT NULL REFERENCES cards(id) ON DELETE CASCADE,\n  tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,\n  PRIMARY KEY (card_id, tag_id)\n);\n\nCREATE INDEX IF NOT EXISTS idx_card_tags_tag ON card_tags(tag_id);\n\nCREATE TABLE IF NOT EXISTS reviews (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  card_id INTEGER NOT NULL REFERENCES cards(id) ON DELETE CASCADE,\n  client_review_id TEXT UNIQUE,\n  rating TEXT NOT NULL,\n  mode TEXT NOT NULL DEFAULT 'flashcard',\n  reviewed_at TEXT NOT NULL,\n  stability REAL,\n  difficulty REAL\n);\n\nCREATE INDEX IF NOT EXISTS idx_reviews_user_date ON reviews(user_id, reviewed_at);\nCREATE INDEX IF NOT EXISTS idx_reviews_card ON reviews(card_id, reviewed_at);\n\n-- OAuth 2.1 + Dynamic Client Registration tables for MCP connectors\nCREATE TABLE IF NOT EXISTS oauth_clients (\n  client_id TEXT PRIMARY KEY,\n  client_name TEXT NOT NULL,\n  redirect_uris_json TEXT NOT NULL,\n  token_endpoint_auth_method TEXT NOT NULL DEFAULT 'none',\n  created_at TEXT NOT NULL\n);\n\nCREATE TABLE IF NOT EXISTS oauth_codes (\n  code TEXT PRIMARY KEY,\n  client_id TEXT NOT NULL REFERENCES oauth_clients(client_id) ON DELETE CASCADE,\n  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  redirect_uri TEXT NOT NULL,\n  code_challenge TEXT NOT NULL,\n  code_challenge_method TEXT NOT NULL DEFAULT 'S256',\n  scope TEXT NOT NULL DEFAULT 'cards:read cards:write',\n  expires_at TEXT NOT NULL,\n  created_at TEXT NOT NULL\n);\n\nCREATE INDEX IF NOT EXISTS idx_oauth_codes_expires ON oauth_codes(expires_at);\n"
+
+pub fn apply_review(@worker_runtime.SqlHandle, Int32, String, String, client_review_id? : String?, mode? : @types.ReviewMode, reviewed_at? : String?) -> ReviewOutcome
+
+pub fn bulk_create_cards(@worker_runtime.SqlHandle, Int32, Array[@worker_logic.ValidatedCardCreate], skip_duplicates? : Bool) -> BulkCreateResult
+
+pub fn create_card(@worker_runtime.SqlHandle, Int32, @worker_logic.ValidatedCardCreate) -> @types.CardRecord?
+
+pub fn delete_card(@worker_runtime.SqlHandle, Int32, String) -> Bool
+
+pub fn get_all_active_cards(@worker_runtime.SqlHandle, Int32) -> Array[@types.CardRecord]
+
+pub fn get_card_by_uuid(@worker_runtime.SqlHandle, Int32, String) -> CardWithId?
+
+pub fn get_card_reviews(@worker_runtime.SqlHandle, Int32, Int32, limit? : Int32) -> Array[CardReviewRow]
+
+pub fn get_recent_activity(@worker_runtime.SqlHandle, Int32, days? : Int32) -> Array[@types.DailyActivity]
+
+pub fn get_study_stats(@worker_runtime.SqlHandle, Int32) -> @sync.StudyStats
+
+pub fn init_schema(@worker_runtime.SqlHandle) -> Unit
+
+pub fn list_api_keys(@worker_runtime.SqlHandle, Int32) -> Array[ApiKeyRow]
+
+pub fn list_cards(@worker_runtime.SqlHandle, Int32, search? : String?, tags? : Array[String], flagged? : Bool?, status? : String, page? : Int32, per_page? : Int32) -> @worker_logic.PaginatedCards
+
+pub fn process_sync(@worker_runtime.SqlHandle, Int32, @types.UserProfile, @types.SyncRequest) -> @types.SyncResponse
+
+pub fn rename_tag(@worker_runtime.SqlHandle, Int32, String, String) -> Result[RenameTagResult, String]
+
+pub fn select_due_cards(@worker_runtime.SqlHandle, Int32, limit? : Int32, tags? : Array[String], include_new? : Bool) -> @worker_logic.DueCardsResult
+
+pub fn set_card_tags(@worker_runtime.SqlHandle, Int32, Int32, Array[String]) -> Array[String]
+
+pub fn sync_response_to_json(@types.SyncResponse) -> @json.Json
+
+pub fn update_card(@worker_runtime.SqlHandle, Int32, String, @worker_logic.ValidatedCardPatch) -> @types.CardRecord?
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct ApiKeyRow {
+  id : Int32
+  name : String
+  lookup : String
+  created_at : String
+  last_used_at : String?
+}
+pub fn ApiKeyRow::to_wire_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct BulkCreateResult {
+  created : Array[@types.CardRecord]
+  skipped : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CardReviewRow {
+  rating : String
+  mode : String
+  reviewed_at : String
+  stability : Double?
+  difficulty : Double?
+}
+pub fn CardReviewRow::to_wire_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CardWithId {
+  id : Int32
+  card : @types.CardRecord
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RenameTagResult {
+  affected_cards : Int32
+  from : String
+  to : String
+}
+pub fn RenameTagResult::to_wire_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ReviewOutcome {
+  Applied(@types.CardRecord)
+  Duplicate(@types.CardRecord?)
+  Stale(@types.CardRecord)
+  NotFound
+  InvalidRating
+}
+
+// Type aliases
+
+// Traits

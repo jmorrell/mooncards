@@ -1,0 +1,17 @@
+#cfg(target="js")
+import {
+  "jmorrell/mooncards_core/fsrs",
+  "jmorrell/mooncards_core/practice",
+  "jmorrell/mooncards_core/sync",
+  "jmorrell/mooncards_core/types",
+  "jmorrell/mooncards_core/worker_logic",
+  "jmorrell/mooncards_core/worker_runtime",
+}
+
+options(
+  targets: {
+    "schema.mbt": [ "js" ],
+    "db.mbt": [ "js" ],
+    "worker_db_wbtest.mbt": [ "js" ],
+  },
+)
